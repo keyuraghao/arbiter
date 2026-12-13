@@ -281,3 +281,22 @@ except Exception as e:
     assert "RUNNING False ERROR vcan0:" in r.stdout and "BIND SourceError cannot bind to nope0" in r.stdout, (
         r.stdout + r.stderr
     )
+
+
+def test_replay_rate_holds_when_the_os_oversleeps(monkeypatch):
+    """macOS and loaded CI machines wake late from sleep; the cap must still deliver the configured average rate."""
+    import arbiter.core.replay as rp
+
+    real_sleep = time.sleep
+    monkeypatch.setattr(rp.time, "sleep", lambda s: real_sleep(s + 0.004 if s > 0 else 0))
+    sent: list[float] = []
+
+    class Sink(Source):
+        kind, virtual, can_send = "sink", True, True
+
+        def send(self, frame):
+            sent.append(time.perf_counter())
+
+    Replayer([Frame(0, 1, b"") for _ in range(100)], Sink("s"), speed=0, max_rate=200).arm().run()
+    elapsed = sent[-1] - sent[0]
+    assert 0.40 <= elapsed <= 0.65, elapsed  # 99 gaps at 5 ms = 0.495 s despite 4 ms of oversleep per wait

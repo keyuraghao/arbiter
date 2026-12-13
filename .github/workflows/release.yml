@@ -23,7 +23,7 @@ jobs:
         include:
           - { os: ubuntu-22.04, artifact: linux }
           - { os: windows-latest, artifact: windows }
-          - { os: macos-14, artifact: macos, experimental: true }
+          - { os: macos-latest, artifact: macos, experimental: true }
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.experimental || false }}
     env:

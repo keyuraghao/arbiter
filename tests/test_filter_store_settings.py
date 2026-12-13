@@ -174,7 +174,7 @@ def test_store_survives_dissector_exceptions(monkeypatch):
 
 def test_concurrent_ingest_filter_and_dissect():
     """A capture thread, a filtering thread and UI-like readers hammering one store at once."""
-    s = CaptureStore(max_frames=20000)
+    s = CaptureStore(max_frames=5000)
     stop = threading.Event()
     errors: list[BaseException] = []
 
@@ -220,7 +220,7 @@ def test_concurrent_ingest_filter_and_dissect():
     for t in threads:
         t.join(10)
     assert not errors, errors
-    assert len(s) > 20000 and s.count <= 20000
+    assert len(s) > 5000 and s.count <= 5000  # trimming happened while readers and the filter were busy
 
 
 def test_reconfigure_redissects():

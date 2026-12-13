@@ -91,12 +91,20 @@ class Replayer:
             while not self._stop.is_set():
                 t0_cap = self.frames[0].timestamp
                 t0_wall = time.perf_counter()
-                last_send = 0.0
+                prev_due = -1e18
                 for k, f in enumerate(self.frames):
                     if self._stop.is_set():
                         break
                     due = t0_wall + ((f.timestamp - t0_cap) / self.speed if self.speed else 0.0)
-                    due = max(due, last_send + min_gap)
+                    # The rate cap is anchored to the schedule, not to when the OS actually woke us, so coarse sleeps
+                    # (macOS, Windows, loaded CI machines) do not silently lower the rate. If we fall more than 50 ms
+                    # behind, the schedule is re-based instead of bursting to catch up.
+                    due = max(due, prev_due + min_gap)
+                    now = time.perf_counter()
+                    if now - due > 0.05:
+                        t0_wall += now - due
+                        due = now
+                    prev_due = due
                     while True:
                         wait = due - time.perf_counter()
                         if wait <= 0 or self._stop.is_set():
@@ -107,7 +115,6 @@ class Replayer:
                         break
                     out = replace(f, tx=True, meta={})
                     self.target.send(out)
-                    last_send = time.perf_counter()
                     self.status.sent += 1
                     self.status.position = k
                     if self.on_sent:

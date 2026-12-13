@@ -240,3 +240,17 @@ def test_pcapng_keeps_labels_direction_and_notes(tmp_path):
     assert (
         (back[0].label, back[0].tx) == ("T", True) and back[1].meta.get("note") == "rpm lives here" and not back[1].tx
     )
+
+
+def test_csv_parser_errors_become_value_errors(tmp_path, monkeypatch):
+    import csv
+
+    p = tmp_path / "x.csv"
+    p.write_text("a,b,c,d\n1,2,3,4\n")
+
+    def broken(*a, **k):
+        raise csv.Error("line contains NUL")
+
+    monkeypatch.setattr(csvfmt.csv, "reader", broken)
+    with pytest.raises(ValueError, match="malformed CSV"):
+        list(formats.load(p))

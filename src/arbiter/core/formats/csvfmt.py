@@ -20,6 +20,13 @@ def _truthy(value: str) -> bool:
 
 
 def read(path: str | Path) -> Iterator[Frame]:
+    try:
+        yield from _read(path)
+    except csv.Error as exc:  # Python 3.10 rejects NUL bytes; any malformed CSV is a ValueError to callers
+        raise ValueError(f"malformed CSV: {exc}") from exc
+
+
+def _read(path: str | Path) -> Iterator[Frame]:
     with Path(path).open("r", encoding="utf-8", errors="replace", newline="") as fh:
         sample = fh.readline()
         fh.seek(0)
