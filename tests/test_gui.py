@@ -1,0 +1,157 @@
+from __future__ import annotations
+
+import os
+import time
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+pytest.importorskip("PySide6")
+from PySide6.QtWidgets import QApplication
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+def spin(app, seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        app.processEvents()
+        time.sleep(0.005)
+
+
+@pytest.fixture
+def win(app, isolated_settings):
+    from arbiter.gui import theme
+    from arbiter.gui.main_window import MainWindow
+
+    isolated_settings.set("mcp.gui_bridge", False)
+    theme.apply(app, "graphite", 10)
+    w = MainWindow(isolated_settings)
+    w.show()
+    yield w
+    w.close()
+
+
+def test_live_capture_filter_select_and_panels(app, win):
+    win.start_capture("sim:?seed=2")
+    spin(app, 3)
+    assert (win.store.count > 1000 and win.model.rowCount() == win.store.count) or win.model.rowCount() > 1000
+    assert len(win.busmap.model.map.ids) > 20
+    win.apply_filter("uds || obd")
+    spin(app, 0.3)
+    assert 0 < win.model.rowCount() < win.store.count
+    assert win.select_frame(win.model.abs_index(0) + 1)
+    assert win.tree.topLevelItemCount() >= 3
+    win.stop_capture()
+    assert not win.session.running
+
+
+def test_settings_apply_live(app, win, isolated_settings):
+    from arbiter.gui import theme
+    from arbiter.gui.dialogs import SettingsDialog
+
+    d = SettingsDialog(win, isolated_settings)
+    w, err = d.widgets["display.theme"]
+    w.setCurrentText("paper")
+    spin(app, 0.1)
+    assert theme.current().name == "paper"
+    w2, err2 = d.widgets["dissect.isotp_ids"]
+    w2.setText("7E0, ZZ")
+    w2.editingFinished.emit()
+    assert "not hex" in err2.text() or err2.text()
+    isolated_settings.set("display.time_format", "absolute")  # external change mirrors into the dialog
+    spin(app, 0.1)
+    assert d.widgets["display.time_format"][0].currentText() == "absolute"
+    assert win.model.time_format == "absolute"
+    d.done(0)
+
+
+def test_dissection_settings_redissect(app, win, isolated_settings, tmp_path):
+    from arbiter.core import formats
+    from arbiter.core.frame import parse_compact
+
+    p = tmp_path / "c.log"
+    formats.save(p, [parse_compact("705#05", 0), parse_compact("000#0105", 0.1)])
+    win.open_file(str(p))
+    assert win.store.protocols == ["CAN", "CAN"]
+    isolated_settings.set("dissect.canopen", True)
+    spin(app, 0.2)
+    assert win.store.protocols == ["CANopen", "CANopen"]
+
+
+def test_protocol_builder_validates_and_previews(app, win):
+    from arbiter.core.frame import parse_compact
+    from arbiter.gui.dialogs import ProtocolDialog
+
+    d = ProtocolDialog(win, [parse_compact("123#1F4003", 0)], 0x123)
+    spin(app, 0.4)
+    assert d.proto is not None and d.preview.rowCount() == 1
+    d.editor.setPlainText("{broken")
+    spin(app, 0.4)
+    assert d.proto is None and "JSON" in d.status.text()
+
+
+def test_replay_dialog_arm_flow(app, win):
+    from arbiter.core.sources.simulator import VehicleSimulator
+    from arbiter.gui.dialogs import ReplayDialog
+
+    target = VehicleSimulator(diagnostics=False, drive=False)
+    target.open()
+    unlock = [f for f in VehicleSimulator(diagnostics=False, drive=False).generate(0.3) if f.arbitration_id == 0x19B][
+        :1
+    ]
+    unlock[0] = unlock[0].__class__(0, 0x19B, b"\x00\x00\x80\x00\x00\x00")
+    d = ReplayDialog(win, unlock, unlock, unlock, target)
+    assert not d.go.isEnabled()
+    d.arm.setChecked(True)
+    assert d.go.isEnabled()
+    d.go.click()
+    spin(app, 0.5)
+    assert d.rep.status.sent == 1 and target.state.doors_locked == 0
+    assert not d.arm.isChecked()  # arming is single use
+
+
+def test_agent_bridge_drives_window(app, win, isolated_settings, tmp_path):
+    import threading
+
+    from arbiter.mcp.workspace import Workspace
+
+    win._start_bridge()
+    win.start_capture("sim:?seed=4")
+    spin(app, 1.5)
+    ws = Workspace([str(tmp_path)])
+    results = {}
+
+    def agent():
+        results["status"] = ws.gui_status()
+        results["filter"] = ws.gui_call("apply_filter", text="obd")
+        results["note"] = ws.gui_call("annotate", number=1, note="first frame")
+        results["snap"] = ws.gui_snapshot_entry().store.count
+
+    t = threading.Thread(target=agent)
+    t.start()
+    while t.is_alive():
+        app.processEvents()
+        time.sleep(0.005)
+    assert results["status"]["attached"] and results["note"] == {"annotated": 1} and results["snap"] > 100
+    assert win.model.notes[0] == "first frame" and win.store.display_filter == "obd"
+    win.bridge.stop()
+
+
+def test_icons_and_plot_render(app):
+    from PySide6.QtCore import QSize
+
+    from arbiter.gui import icons
+    from arbiter.gui.widgets.plot import PlotWidget
+
+    for name in icons.DRAW:
+        assert not icons.icon(name).pixmap(QSize(48, 48)).isNull()
+    p = PlotWidget()
+    tr = p.add_trace("rpm")
+    for i in range(5000):
+        tr.add(i * 0.01, i % 300)
+    p.resize(600, 300)
+    assert not p.grab().isNull()

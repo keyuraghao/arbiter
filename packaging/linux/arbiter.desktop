@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Arbiter
+GenericName=CAN bus analyzer
+Comment=CAN bus analyzer for vehicle security research
+Exec=arbiter-gui %f
+Icon=arbiter
+Terminal=false
+Categories=Development;Network;Electronics;
+MimeType=application/vnd.tcpdump.pcap;application/x-pcapng;
+StartupWMClass=arbiter

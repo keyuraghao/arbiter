@@ -1,0 +1,110 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "arbiter-can"
+version = "0.1.0"
+description = "CAN bus analyzer for vehicle security research: a Wireshark-style desktop GUI, a tshark-style CLI and a deeply integrated MCP server over one engine with ISO-TP, OBD-II, UDS, J1939, CANopen and DBC dissection, signal inference, capture diffing and passive fingerprinting."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [{ name = "Keyur Aghao" }]
+keywords = ["can", "can-bus", "socketcan", "automotive", "uds", "obd-ii", "iso-tp", "j1939", "dbc", "car-hacking", "wireshark", "mcp", "model-context-protocol"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Science/Research",
+  "Intended Audience :: Information Technology",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: POSIX :: Linux",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: MacOS",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Security",
+  "Topic :: System :: Networking :: Monitoring",
+]
+dependencies = [
+  "typer>=0.12",
+  "rich>=13.7",
+]
+
+[project.optional-dependencies]
+gui = ["PySide6-Essentials>=6.6"]
+mcp = ["mcp>=1.6"]
+serial = ["pyserial>=3.5"]
+hw = ["python-can>=4.3"]
+all = ["arbiter-can[gui,mcp,serial,hw]"]
+dev = [
+  "arbiter-can[all]",
+  "pytest>=8.0",
+  "pytest-cov>=5.0",
+  "ruff>=0.5",
+  "mypy>=1.10",
+  "cantools>=39",
+  "hypothesis>=6.100",
+  "build>=1.2",
+]
+package = ["arbiter-can[all]", "pyinstaller>=6.6"]
+
+[project.urls]
+Homepage = "https://github.com/keyuraghao/arbiter"
+Repository = "https://github.com/keyuraghao/arbiter"
+Issues = "https://github.com/keyuraghao/arbiter/issues"
+Changelog = "https://github.com/keyuraghao/arbiter/blob/main/CHANGELOG.md"
+
+[project.scripts]
+arbiter = "arbiter.cli:main"
+arbiter-mcp = "arbiter.mcp.server:main"
+
+[project.gui-scripts]
+arbiter-gui = "arbiter.gui.app:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/arbiter"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "README.md", "LICENSE", "CHANGELOG.md", "packaging", "docs"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "C4", "SIM", "RUF", "PL"]
+ignore = [
+  "PLR0913", "PLR2004", "PLR0912", "PLR0915", "PLR0911",
+  "RUF012", "PLC0415", "PLW0603", "SIM108", "N802", "N815", "RUF001", "RUF002", "RUF003",
+  "PLR0917", "SIM105", "RUF059", "PLW1510", "RUF005", "RUF007", "RUF046", "C416", "PLR1714", "SIM102", "PLW2901", "PLW0108",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["PLR", "S101", "E501", "B008", "E402", "PLW"]
+"src/arbiter/cli.py" = ["B008", "E501"]
+# module and function docstrings are unwrapped prose by house rule
+"src/arbiter/**" = ["E501"]
+"scripts/*" = ["E402", "E501"]
+"src/arbiter/mcp/*" = ["E501"]
+"src/arbiter/core/dissect/tables.py" = ["E501"]
+"src/arbiter/gui/*" = ["E501"]
+
+[tool.mypy]
+python_version = "3.10"
+warn_unused_ignores = true
+ignore_missing_imports = true
+check_untyped_defs = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -q -m 'not stress'"
+markers = ["stress: long-running load and throughput tests (run with -m stress)"]
+
+[tool.coverage.run]
+source = ["arbiter"]
+omit = ["*/gui/*"]
+
+[tool.uv]
+package = true
