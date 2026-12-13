@@ -7,7 +7,7 @@
 | `arbiter sources` | List SocketCAN interfaces, USB serial adapters and the virtual vehicle |
 | `arbiter capture SRC [-w FILE] [-a SECS] [-c N] [-Y FILTER] [-f CAPFILTER] [-q]` | Capture live traffic, like `tshark -i` |
 | `arbiter sniff SRC [-f CAPFILTER]` | Live grouped view with changed bytes lit, like `cansniffer -c` |
-| `arbiter read FILE [-Y FILTER] [-c N] [-V] [--json]` | Print frames; `-V` prints the protocol tree |
+| `arbiter read FILE [-Y FILTER] [-c N] [-V] [--json] [-e FIELDS] [--sep ,]` | Print frames; `-V` prints the protocol tree; `-e can.id,obd.value` prints fields as CSV like `tshark -T fields` |
 | `arbiter stats FILE [--sort count\|period\|changes]` | Per-ID statistics and exact bus load |
 | `arbiter infer FILE [--id ID] [--dbc OUT]` | Counters, checksums, flags and signals; optionally a DBC skeleton |
 | `arbiter diff BASELINE ACTION` | Rank the bits that changed during an action |
@@ -26,12 +26,17 @@
 | `arbiter mcp [--allow DIR] [--allow-replay] [--transport ...]` | Start the MCP server |
 | `arbiter gui [FILE]` | Open the desktop app |
 
+Shell completion: `arbiter --install-completion` (bash, zsh, fish, PowerShell).
+
 ## Examples
 
 ```bash
 # What diagnostic traffic is on this bus?
 arbiter read log.asc -Y "uds || obd" 
 arbiter transactions log.asc
+
+# Export decoded RPM answers for plotting in a thesis
+arbiter read drive.pcapng -Y "obd.pid == 0x0c && obd.reply" -e frame.time,obd.value > rpm.csv
 
 # Which bytes changed when I unlocked the car?
 arbiter capture can0 -a 10 -w quiet.pcapng          # do nothing

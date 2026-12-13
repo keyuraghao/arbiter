@@ -132,7 +132,7 @@ claude mcp add --scope user arbiter -- arbiter mcp --allow ~/captures
 |---|---|
 | Tests | 206 unit, property-based, integration, MCP end-to-end and GUI tests, plus 6 stress tests |
 | SocketCAN | 300,000 frames at 43k frames/s captured with zero loss and in order, on a real kernel vcan |
-| Large captures | 1M frames ingested in 8.6 s; filtering 0.86M frames/s on base fields, about 0.5M frames/s on decoded fields |
+| Large captures | about 186 bytes of memory per frame; files open at about 150k frames/s and stream into the window; filtering 0.86M frames/s on base fields and about 0.6M frames/s on decoded fields |
 | GUI | jumping anywhere in a 1M-row capture repaints in under 150 ms |
 | Replay timing | p99 schedule error 0.05 ms |
 | DBC decoding | cross-checked against cantools on thousands of random Intel and Motorola signals |

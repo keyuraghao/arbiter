@@ -17,7 +17,7 @@ The window follows Wireshark's model so it feels familiar from the first minute.
 
 Every dock can be closed, floated or rearranged, and reopened from the View menu.
 
-- **Bus map.** One row per identifier, cansniffer style. Bytes glow amber when they change and fade back (the fade time is a setting). Double-click a row to filter on that ID; right-click to infer its fields or plot a byte or a 16-bit word.
+- **Bus map.** One row per identifier, cansniffer style; click a header to sort (numerically) by count, period or number of changes. Bytes glow amber when they change and fade back (the fade time is a setting). Double-click a row to filter on that ID; right-click to infer its fields or plot a byte or a 16-bit word.
 - **Plot.** Time series of any numeric field (`obd.value`, `dbc.EngineSpeed`, a custom protocol field) or of raw bytes. Hover for a readout. Statistics > Bus load graph adds the bus load over time.
 - **Expert.** Findings as they happen: possible injection (timing), new identifiers, DLC changes, floods, error frames, negative responses, failed security access, session changes and ISO-TP errors. Double-click to jump to the frame. Analyze > Expert information (full rescan) recomputes everything and, for labelled captures, shows precision and recall in the status bar.
 - **Diagnostics.** UDS and OBD-II requests paired with their responses, with latency and outcome.
@@ -55,15 +55,29 @@ Edit > Settings (Ctrl+,) shows every parameter, grouped and searchable. Every co
 
 ![Settings](screenshots/settings.png)
 
+## Remembered between sessions
+
+Window size and position, the arrangement of the docks, recent files (File > Open recent), the filter history and your saved filter buttons are kept in `ui-state.json` next to the settings. Saved filter buttons appear under the filter bar: type a filter, press **Save filter**, give it a label; right-click a button to remove it.
+
+## Opening large files
+
+Files load in the background: frames appear in the list while the rest of the file is read, the status bar says `loading...`, and Esc cancels. Files keep every frame; the frame limit in Settings applies to live captures only.
+
 ## Keyboard
 
 | Key | Action |
 |---|---|
-| Ctrl+O / Ctrl+Shift+S | Open / Save as |
+| Ctrl+O | Open |
+| Ctrl+S / Ctrl+Shift+S | Save (to the last Save as target) / Save as |
 | Ctrl+E / Ctrl+. / Ctrl+Shift+R | Start / stop / restart capture |
 | Ctrl+F | Focus the filter bar |
 | Ctrl+G | Go to frame |
 | Ctrl+M | Note on the selected frame |
+| Ctrl+Down / Ctrl+Up | Next / previous frame with the same id |
+| F3 / Shift+F3 | Next / previous note |
+| Ctrl+Home / Ctrl+End | First / last frame |
+| Ctrl+Shift+C / Ctrl+Alt+C | Copy selected frames as text / copy the protocol tree |
+| Esc | Cancel a file load, stop a replay |
 | Ctrl+R | Replay |
 | Ctrl+I / Ctrl+P / Ctrl+D | Infer fields / Define protocol / Load DBC |
 | Ctrl+Shift+T | Toggle light and dark theme |

@@ -113,7 +113,7 @@ class Replayer:
                         time.sleep(wait - 0.0005 if wait > 0.002 else 0)
                     if self._stop.is_set():
                         break
-                    out = replace(f, tx=True, meta={})
+                    out = replace(f, tx=True, meta=None)
                     self.target.send(out)
                     self.status.sent += 1
                     self.status.position = k

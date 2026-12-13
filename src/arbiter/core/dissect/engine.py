@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from array import array
 from dataclasses import dataclass, field
+from math import isnan
 
 from ..dbc import Database
 from ..frame import Frame
@@ -81,6 +83,57 @@ class DissectConfig:
     protocols: list[CustomProtocol] = field(default_factory=list)
 
 
+def plain_info(frame: Frame) -> str:
+    if frame.remote:
+        return f"{frame.id_str()} remote request DLC {frame.dlc}"
+    return f"{frame.id_str()} [{frame.dlc}] {frame.data_hex()}"
+
+
+class PeriodTable:
+    """Milliseconds since the previous frame with the same id, stored as a float array aligned to absolute frame indices.
+
+    About 8 bytes per frame instead of a dict entry (~100 bytes). Supports the small dict-like API the store and GUI use."""
+
+    def __init__(self) -> None:
+        self.base = 0
+        self.values = array("d")
+
+    def __setitem__(self, index: int, value: float) -> None:
+        pos = index - self.base
+        if pos < len(self.values):
+            self.values[pos] = value
+            return
+        if pos > len(self.values):
+            self.values.extend([_NAN] * (pos - len(self.values)))
+        self.values.append(value)
+
+    def get(self, index: int, default: float | None = None) -> float | None:
+        pos = index - self.base
+        if 0 <= pos < len(self.values):
+            v = self.values[pos]
+            if not isnan(v):
+                return v
+        return default
+
+    def __contains__(self, index: int) -> bool:
+        return self.get(index) is not None
+
+    def __iter__(self):
+        return (self.base + k for k, v in enumerate(self.values) if not isnan(v))
+
+    def trim(self, new_base: int) -> None:
+        cut = min(max(0, new_base - self.base), len(self.values))
+        del self.values[:cut]
+        self.base += cut
+
+    def mark(self, index: int) -> None:
+        """Reserve a slot (NaN) for a frame without a previous frame of the same id."""
+        self[index] = _NAN
+
+
+_NAN = float("nan")
+
+
 class Engine:
     def __init__(self, config: DissectConfig | None = None) -> None:
         self.config = config or DissectConfig()
@@ -91,7 +144,7 @@ class Engine:
         extra = set(c.isotp_ids) | {i for i, p in c.decode_as.items() if p == "isotp"}
         self.isotp = isotp.IsoTpReassembler(c.extended_addressing, extra, c.learn_isotp)
         self.events: dict[int, isotp.IsoTpEvent] = {}
-        self.periods: dict[int, float] = {}
+        self.periods = PeriodTable()
         self._last: dict[tuple[str, int, bool], float] = {}
         self.first_ts: float | None = None
         if c.dbc is not None:
@@ -101,14 +154,13 @@ class Engine:
         for proto in c.protocols:
             proto.register_fields()
 
-    def feed(self, index: int, frame: Frame) -> tuple[str, str]:
+    def feed(self, index: int, frame: Frame) -> tuple[str, str | None]:
         """Advance stateful decoders with the next frame in capture order and return (protocol, info) for the list."""
         if self.first_ts is None:
             self.first_ts = frame.timestamp
         key = (frame.channel, frame.arbitration_id, frame.extended)
         last = self._last.get(key)
-        if last is not None:
-            self.periods[index] = (frame.timestamp - last) * 1000
+        self.periods[index] = (frame.timestamp - last) * 1000 if last is not None else _NAN
         self._last[key] = frame.timestamp
         mode = self.config.decode_as.get(frame.arbitration_id)
         if mode in (None, "isotp") and not frame.error:
@@ -125,20 +177,14 @@ class Engine:
             and not self.config.protocols
             and self.config.dbc is None
         ):
-            if frame.remote:
-                return ("CAN FD" if frame.fd else "CAN"), f"{frame.id_str()} remote request DLC {frame.dlc}"
-            return ("CAN FD" if frame.fd else "CAN"), f"{frame.id_str()} [{frame.dlc}] {frame.data_hex()}"
+            return ("CAN FD" if frame.fd else "CAN"), None  # Info text is derived on demand: see plain_info
         d = self.dissect(index, frame)
         return d.protocol, d.info
 
     def dissect(self, index: int, frame: Frame) -> Dissection:
         tree: list[Item] = [self._base(index, frame)]
         protocol = "CAN FD" if frame.fd else "CAN"
-        info = (
-            f"{frame.id_str()} [{frame.dlc}] {frame.data_hex()}"
-            if not frame.remote
-            else f"{frame.id_str()} remote request DLC {frame.dlc}"
-        )
+        info = plain_info(frame)
         reassembled: bytes | None = None
         if frame.error:
             item, info = self._error(frame)

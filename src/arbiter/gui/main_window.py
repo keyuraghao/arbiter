@@ -38,7 +38,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
-from ..core import service
+from ..core import formats, service
 from ..core.analysis import expert as expmod
 from ..core.analysis.busload import BusLoadMeter
 from ..core.capture import CaptureFilter, CaptureStore, config_from_settings
@@ -51,6 +51,7 @@ from ..core.sources import SourceError
 from ..core.sources.simulator import VehicleSimulator
 from . import dialogs, icons, theme
 from .models import C_DATA, C_ID, C_NO, C_PROTO, C_TIME, PacketModel
+from .state import UiState
 from .widgets.busmap import BusMapPanel
 from .widgets.cluster import SimulatorPanel
 from .widgets.hexview import HexView
@@ -118,15 +119,68 @@ class FilterBar(QWidget):
         go.clicked.connect(self._submit)
         self.count = QLabel()
         self.count.setProperty("role", "pill")
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(8, 6, 8, 4)
-        lay.addWidget(self.edit, 1)
-        lay.addWidget(hist)
-        lay.addWidget(go)
-        lay.addWidget(self.count)
+        self.save_btn = QToolButton()
+        self.save_btn.setText("Save filter")
+        self.save_btn.setToolTip("Keep this filter as a one-click button (right-click a button to remove it)")
+        self.save_btn.clicked.connect(self._save_current)
+        self.buttons_row = QHBoxLayout()
+        self.buttons_row.setContentsMargins(8, 0, 8, 4)
+        self.buttons_row.setSpacing(4)
+        self.saved: list[dict] = []
+        self.on_saved_changed = None  # callback(list) set by the window
+        top = QHBoxLayout()
+        top.setContentsMargins(8, 6, 8, 4)
+        top.addWidget(self.edit, 1)
+        top.addWidget(hist)
+        top.addWidget(self.save_btn)
+        top.addWidget(go)
+        top.addWidget(self.count)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addLayout(top)
+        lay.addLayout(self.buttons_row)
         self.edit.returnPressed.connect(self._submit)
         self.edit.textEdited.connect(self._typed)
         self._typed("")
+
+    def set_saved(self, saved: list[dict]) -> None:
+        self.saved = [x for x in saved if isinstance(x, dict) and x.get("filter")]
+        while self.buttons_row.count():
+            item = self.buttons_row.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        for entry in self.saved:
+            b = QToolButton()
+            b.setText(entry.get("name") or entry["filter"])
+            b.setToolTip(entry["filter"])
+            b.setProperty("role", "pill")
+            b.clicked.connect(lambda _c=False, f=entry["filter"]: (self.set_text(f), self._submit()))
+            b.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            b.customContextMenuRequested.connect(lambda _p, e=entry: self._remove_saved(e))
+            self.buttons_row.addWidget(b)
+        self.buttons_row.addStretch(1)
+
+    def _save_current(self) -> None:
+        text = self.edit.text().strip()
+        if not text or compile_error(text):
+            return
+        name, ok = QInputDialog.getText(self, "Save filter", "Button label:", text=text[:24])
+        if ok:
+            self.set_saved([*self.saved, {"name": name.strip() or text, "filter": text}])
+            if self.on_saved_changed:
+                self.on_saved_changed(self.saved)
+
+    def _remove_saved(self, entry: dict) -> None:
+        self.set_saved([e for e in self.saved if e is not entry])
+        if self.on_saved_changed:
+            self.on_saved_changed(self.saved)
+
+    def set_history(self, history: list[str]) -> None:
+        self.history = [h for h in history if isinstance(h, str)][:20]
+        self.hist_menu.clear()
+        for h in self.history:
+            self.hist_menu.addAction(h, lambda h=h: (self.edit.setText(h), self._submit()))
 
     def refresh_words(self) -> None:
         self.words.setStringList(sorted(FIELDS))
@@ -205,6 +259,11 @@ class MainWindow(QMainWindow):
         self._pending_filter: str | None = None
         self._expert_rows = 0
         self.traces: dict[str, dict[str, Any]] = {}
+        self.ui = UiState()
+        self.dirty = False  # live frames not yet saved
+        self.saved_path: str | None = None
+        self._loader: threading.Thread | None = None
+        self._load_cancel = threading.Event()
         self._build()
         self._wire_settings()
         self.timer = QTimer(self)
@@ -216,13 +275,14 @@ class MainWindow(QMainWindow):
             self._start_bridge()
         for e in errors:
             self.statusBar().showMessage(e, 8000)
+        self._restore_ui_state()
         self._update_actions()
 
     # ------------------------------------------------------------------ layout
     def _build(self) -> None:
         s = self.settings
         mono = theme.mono_font(s.get("display.font_size"))
-        self.model = PacketModel(self.store)
+        self.model = PacketModel(self.store, self)
         self.model.set_mono(mono)
         self.model.time_format = s.get("display.time_format")
         self.model.colorize = s.get("display.colorize")
@@ -398,7 +458,8 @@ class MainWindow(QMainWindow):
 
     def _build_actions(self) -> None:
         self.a_open = self._act("Open...", self.open_dialog, QKeySequence.StandardKey.Open, "open")
-        self.a_save = self._act("Save as...", self.save_dialog, QKeySequence.StandardKey.SaveAs, "save")
+        self.a_save = self._act("Save", self.save, QKeySequence.StandardKey.Save, "save", "Save (Ctrl+S)")
+        self.a_save_as = self._act("Save as...", self.save_dialog, QKeySequence.StandardKey.SaveAs)
         self.a_export = self._act("Export displayed frames...", lambda: self.save_dialog(displayed=True))
         self.a_start = self._act("Start capture...", self.start_dialog, "Ctrl+E", "start", "Start capture (Ctrl+E)")
         self.a_stop = self._act("Stop capture", self.stop_capture, "Ctrl+.", "stop")
@@ -443,7 +504,10 @@ class MainWindow(QMainWindow):
 
         mb = self.menuBar()
         f = mb.addMenu("&File")
-        f.addActions([self.a_open, self.a_save, self.a_export])
+        f.addAction(self.a_open)
+        self.recent_menu = f.addMenu("Open recent")
+        self.recent_menu.aboutToShow.connect(self._fill_recent)
+        f.addActions([self.a_save, self.a_save_as, self.a_export])
         f.addSeparator()
         f.addAction(self._act("Load DBC...", self.load_dbc_dialog, "Ctrl+D"))
         f.addSeparator()
@@ -451,6 +515,16 @@ class MainWindow(QMainWindow):
         e = mb.addMenu("&Edit")
         e.addAction(self._act("Focus display filter", lambda: self.filterbar.edit.setFocus(), "Ctrl+F"))
         e.addAction(self._act("Go to frame...", self.goto_dialog, "Ctrl+G"))
+        e.addAction(self._act("Next frame with this id", lambda: self._jump_same_id(1), "Ctrl+Down"))
+        e.addAction(self._act("Previous frame with this id", lambda: self._jump_same_id(-1), "Ctrl+Up"))
+        e.addAction(self._act("Next note", lambda: self._jump_note(1), "F3"))
+        e.addAction(self._act("Previous note", lambda: self._jump_note(-1), "Shift+F3"))
+        e.addAction(self._act("First frame", lambda: self._jump_edge(0), "Ctrl+Home"))
+        e.addAction(self._act("Last frame", lambda: self._jump_edge(-1), "Ctrl+End"))
+        e.addSeparator()
+        e.addAction(self._act("Copy selected frames as text", lambda: self._copy("text"), "Ctrl+Shift+C"))
+        e.addAction(self._act("Copy selected frames as candump log", lambda: self._copy("log")))
+        e.addAction(self._act("Copy protocol tree", lambda: self._copy("tree"), "Ctrl+Alt+C"))
         e.addAction(self._act("Add note to selected frame...", self.note_dialog, "Ctrl+M"))
         e.addSeparator()
         e.addAction(self.a_settings)
@@ -500,9 +574,23 @@ class MainWindow(QMainWindow):
     def _wire_settings(self) -> None:
         self.settings.subscribe(lambda k, v: QTimer.singleShot(0, lambda: self._setting_changed(k, v)))
         self.watcher = QFileSystemWatcher(self)
-        if self.settings.path and self.settings.path.exists():
-            self.watcher.addPath(str(self.settings.path))
+        if self.settings.path:
+            # Watch the directory as well, so a settings file created later (first run) is still picked up live.
+            try:
+                self.settings.path.parent.mkdir(parents=True, exist_ok=True)
+                self.watcher.addPath(str(self.settings.path.parent))
+            except OSError:
+                pass
+            if self.settings.path.exists():
+                self.watcher.addPath(str(self.settings.path))
         self.watcher.fileChanged.connect(self._settings_file_changed)
+        self.watcher.directoryChanged.connect(self._settings_dir_changed)
+
+    def _settings_dir_changed(self, _path: str) -> None:
+        p = self.settings.path
+        if p and p.exists() and str(p) not in self.watcher.files():
+            self.watcher.addPath(str(p))
+            self._settings_file_changed(str(p))
 
     def _settings_file_changed(self, path: str) -> None:
         """Another process (CLI, agent) changed the settings file: apply what differs, live."""
@@ -586,6 +674,8 @@ class MainWindow(QMainWindow):
             self.session.error = ""
             QMessageBox.warning(self, "Capture stopped", err)
             self._update_actions()
+        if self._loader is not None and not self._loader.is_alive():
+            self._finish_load()
         if self._filter_job is not None and not self._filter_job.is_alive():
             self._filter_job = None
             self.model.refresh()
@@ -642,6 +732,8 @@ class MainWindow(QMainWindow):
         total = self.store.count
         dropped = f", {self.store.base:,} oldest dropped" if self.store.base else ""
         filt = f"  filtering {self._filter_progress * 100:.0f}%" if self._filter_job else ""
+        if self._loader is not None:
+            filt += "  loading... (Esc to cancel)"
         self.st_frames.setText(f"{shown:,} shown / {total:,} frames{dropped}{filt}")
         self.filterbar.count.setText(f"{shown:,} / {total:,}")
 
@@ -661,26 +753,66 @@ class MainWindow(QMainWindow):
         if path:
             self.open_file(path)
 
-    def open_file(self, path: str) -> None:
-        self.stop_capture()
-        cfg, errors = config_from_settings(self.settings)
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            t0 = time.perf_counter()
-            store = CaptureStore.from_file(path, cfg, max_frames=max(self.settings.get("capture.max_frames"), 1))
-        except (OSError, ValueError) as exc:
-            QApplication.restoreOverrideCursor()
-            QMessageBox.warning(self, "Open capture", f"Cannot read {path}:\n{exc}")
+    def open_file(self, path: str, wait: bool = False) -> None:
+        """Open a capture. Frames stream into the window from a background thread, so large files never freeze the UI."""
+        if not self._confirm_discard():
             return
-        QApplication.restoreOverrideCursor()
+        self.stop_capture()
+        self._cancel_load()
+        if not Path(path).is_file():
+            QMessageBox.warning(self, "Open capture", f"{path} does not exist")
+            return
+        cfg, errors = config_from_settings(self.settings)
+        # Files keep every frame: the live-capture limit only applies to live captures.
+        store = CaptureStore(cfg, max_frames=50_000_000, name=Path(path).name)
         self._use_store(store)
         self.capture_path = path
+        self.saved_path = None
+        self.dirty = False
         self.setWindowTitle(f"Arbiter  ·  {Path(path).name}")
-        self.statusBar().showMessage(
-            f"Loaded {store.count:,} frames in {time.perf_counter() - t0:.2f} s"
-            + ("; " + "; ".join(errors) if errors else ""),
-            6000,
-        )
+        self.ui.add_recent(path)
+        cancel = threading.Event()
+        self._load_cancel = cancel
+        result: dict[str, Any] = {"t0": time.perf_counter(), "errors": errors}
+
+        def work() -> None:
+            batch: list = []
+            try:
+                for f in formats.load(path):
+                    if cancel.is_set():
+                        break
+                    batch.append(f)
+                    if len(batch) >= 20000:
+                        store.extend(batch)
+                        batch = []
+                store.extend(batch)
+            except (OSError, ValueError) as exc:
+                result["error"] = str(exc)
+
+        self._loader = threading.Thread(target=work, name="load", daemon=True)
+        self._load_info = (path, result, cancel)
+        self._loader.start()
+        if wait:
+            self._loader.join()
+            self._finish_load()
+
+    def _cancel_load(self) -> None:
+        if self._loader is not None and self._loader.is_alive():
+            self._load_cancel.set()
+            self._loader.join(5)
+        self._loader = None
+
+    def _finish_load(self) -> None:
+        path, result, cancel = self._load_info
+        self._loader = None
+        if "error" in result and self.store.count == 0:
+            QMessageBox.warning(self, "Open capture", f"Cannot read {path}:\n{result['error']}")
+            return
+        took = time.perf_counter() - result["t0"]
+        msg = f"Loaded {self.store.count:,} frames in {took:.2f} s" + (" (cancelled)" if cancel.is_set() else "")
+        if "error" in result:
+            msg += f"; stopped early: {result['error']}"
+        self.statusBar().showMessage("; ".join([msg, *result["errors"]]), 8000)
         if self.filterbar.edit.text().strip():
             self.apply_filter(self.filterbar.edit.text().strip())
         self.refresh_transactions()
@@ -701,6 +833,13 @@ class MainWindow(QMainWindow):
         self.tree.clear()
         self.hexview.set_frame(b"", None)
 
+    def save(self) -> None:
+        """Save to the file last saved with Save as; otherwise ask where (original captures are never overwritten silently)."""
+        if self.saved_path:
+            self._write(self.saved_path, False)
+        else:
+            self.save_dialog()
+
     def save_dialog(self, displayed: bool = False) -> None:
         name = Path(self.capture_path).stem if self.capture_path else "capture"
         path, chosen = QFileDialog.getSaveFileName(self, "Save frames", f"{name}.pcapng", SAVE_FILTER)
@@ -708,16 +847,42 @@ class MainWindow(QMainWindow):
             return
         if not Path(path).suffix:
             path += "." + chosen.split("*.")[-1].rstrip(")")
+        self._write(path, displayed)
+
+    def _write(self, path: str, displayed: bool) -> bool:
         with self.store.lock:
             for i, note in self.model.notes.items():
                 if i >= self.store.base:
-                    self.store.frames[i - self.store.base].meta["note"] = note
+                    self.store.frames[i - self.store.base].set_note(note)
         try:
             n = self.store.save(path, self.store.indices() if displayed else None)
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, "Save", str(exc))
-            return
+            return False
+        if not displayed:
+            self.saved_path = path
+            self.dirty = False
+            self.ui.add_recent(path)
         self.statusBar().showMessage(f"Saved {n:,} frames to {path}", 6000)
+        return True
+
+    def _confirm_discard(self) -> bool:
+        """Ask before throwing away a live capture that has not been saved. Returns False to abort."""
+        live_frames = self.dirty and self.store.count > 0
+        if not live_frames or not self.settings.get("display.confirm_discard"):
+            return True
+        box = QMessageBox(self)
+        box.setWindowTitle("Unsaved capture")
+        box.setText(f"The live capture holds {self.store.count:,} frames that have not been saved.")
+        box.setStandardButtons(
+            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel
+        )
+        box.setDefaultButton(QMessageBox.StandardButton.Save)
+        ans = box.exec()
+        if ans == QMessageBox.StandardButton.Save:
+            self.save_dialog()
+            return not self.dirty
+        return ans == QMessageBox.StandardButton.Discard
 
     def load_dbc_dialog(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Load DBC", "", "DBC (*.dbc)")
@@ -748,6 +913,9 @@ class MainWindow(QMainWindow):
             self.start_capture(d.uri.text().strip(), d.cfilter.text().strip())
 
     def start_capture(self, uri: str, capture_filter: str = "") -> None:
+        if not self._confirm_discard():
+            return
+        self._cancel_load()
         self.stop_capture()
         cfg, errors = config_from_settings(self.settings)
         store = CaptureStore(cfg, self.settings.get("capture.max_frames"), name=uri)
@@ -764,6 +932,8 @@ class MainWindow(QMainWindow):
         self.session = sess
         self.last_uri = uri
         self.capture_path = None
+        self.saved_path = None
+        self.dirty = True
         self.setWindowTitle(f"Arbiter  ·  capturing {sess.source.describe()}")
         sim = self._simulator()
         if sim is not None:
@@ -921,6 +1091,8 @@ class MainWindow(QMainWindow):
             da.addAction(proto, lambda p=proto: self._decode_as(f.arbitration_id, p))
         m.addSeparator()
         m.addAction("Replay selected frames...", self.replay_dialog)
+        m.addAction("Copy as text", lambda: self._copy("text"))
+        m.addAction("Copy as candump log", lambda: self._copy("log"))
         m.addAction(
             "Copy as cansend",
             lambda: QApplication.clipboard().setText(
@@ -1406,10 +1578,133 @@ class MainWindow(QMainWindow):
         raise ValueError(f"unknown bridge command {cmd!r}")
 
     def closeEvent(self, e) -> None:
+        if not self._confirm_discard():
+            e.ignore()
+            return
+        self._cancel_load()
+        self._save_ui_state()
+        self.timer.stop()  # a closed window must not keep ticking against models that are being torn down
         self.stop_capture()
         if self.bridge is not None:
             self.bridge.stop()
+            self.bridge = None
         super().closeEvent(e)
+
+    # ------------------------------------------------------------------ remembered UI state
+    def _restore_ui_state(self) -> None:
+        from PySide6.QtCore import QByteArray
+
+        try:
+            if self.ui["geometry"]:
+                self.restoreGeometry(QByteArray.fromBase64(self.ui["geometry"].encode()))
+            if self.ui["dock_state"]:
+                self.restoreState(QByteArray.fromBase64(self.ui["dock_state"].encode()))
+        except (TypeError, ValueError):
+            pass
+        self.filterbar.set_saved(self.ui["saved_filters"])
+        self.filterbar.set_history(self.ui["filter_history"])
+
+        def persist_saved(saved: list) -> None:
+            self.ui["saved_filters"] = saved
+            self.ui.save()
+
+        self.filterbar.on_saved_changed = persist_saved
+
+    def _save_ui_state(self) -> None:
+        self.ui["geometry"] = bytes(self.saveGeometry().toBase64()).decode()
+        self.ui["dock_state"] = bytes(self.saveState().toBase64()).decode()
+        self.ui["filter_history"] = self.filterbar.history[:20]
+        self.ui.save()
+
+    def _fill_recent(self) -> None:
+        self.recent_menu.clear()
+        files = [p for p in self.ui["recent_files"] if Path(p).exists()]
+        for p in files:
+            self.recent_menu.addAction(p, lambda p=p: self.open_file(p))
+        if not files:
+            a = self.recent_menu.addAction("No recent captures")
+            a.setEnabled(False)
+        else:
+            self.recent_menu.addSeparator()
+            self.recent_menu.addAction("Clear list", lambda: (self.ui.__setitem__("recent_files", []), self.ui.save()))
+
+    # ------------------------------------------------------------------ navigation and copying
+    def _current_abs(self) -> int | None:
+        cur = self.table.currentIndex()
+        return self.model.abs_index(cur.row()) if cur.isValid() else None
+
+    def _jump_same_id(self, step: int) -> None:
+        idx = self._current_abs()
+        if idx is None:
+            return
+        key = self.store.frame(idx)
+        target = (key.arbitration_id, key.extended)
+        row = self.table.currentIndex().row() + step
+        n = self.model.rowCount()
+        while 0 <= row < n:
+            f = self.store.frame(self.model.abs_index(row))
+            if (f.arbitration_id, f.extended) == target:
+                self.select_frame(self.model.abs_index(row) + 1)
+                return
+            row += step
+        self.statusBar().showMessage(
+            f"No {'later' if step > 0 else 'earlier'} frame with id 0x{key.id_str()} in the list", 3000
+        )
+
+    def _jump_note(self, step: int) -> None:
+        notes = sorted(self.model.notes)
+        if not notes:
+            self.statusBar().showMessage("No notes in this capture", 3000)
+            return
+        cur = self._current_abs()
+        if cur is None:
+            target = notes[0] if step > 0 else notes[-1]
+        else:
+            later = [i for i in notes if (i > cur if step > 0 else i < cur)]
+            target = (later[0] if step > 0 else later[-1]) if later else (notes[0] if step > 0 else notes[-1])
+        self.select_frame(target + 1)
+
+    def _jump_edge(self, which: int) -> None:
+        n = self.model.rowCount()
+        if n:
+            self.select_frame(self.model.abs_index(0 if which == 0 else n - 1) + 1)
+
+    def _copy(self, kind: str) -> None:
+        from ..core.formats.candump import format_line
+
+        idx = self._selected_indices()
+        if kind == "tree":
+            lines: list[str] = []
+
+            def walk(item, depth: int) -> None:
+                lines.append("    " * depth + item.text(0))
+                for k in range(item.childCount()):
+                    walk(item.child(k), depth + 1)
+
+            for k in range(self.tree.topLevelItemCount()):
+                walk(self.tree.topLevelItem(k), 0)
+            text = "\n".join(lines)
+        elif kind == "log":
+            text = "\n".join(format_line(self.store.frame(i)) for i in idx)
+        else:
+            rows = []
+            for i in idx:
+                f, proto, info = self.store.summary(i)
+                rows.append(
+                    f"{i + 1}\t{f.timestamp:.6f}\t{f.channel}\t{f.id_str()}\t{proto}\t{f.dlc}\t{f.data_hex()}\t{info}"
+                )
+            text = "\n".join(rows)
+        if text:
+            QApplication.clipboard().setText(text)
+            self.statusBar().showMessage(
+                f"Copied {len(idx) if kind != 'tree' else 'protocol tree'}{' frame(s)' if kind != 'tree' else ''}", 2500
+            )
+
+    def keyPressEvent(self, e) -> None:
+        if e.key() == Qt.Key.Key_Escape and self._loader is not None:
+            self._load_cancel.set()
+            return
+        super().keyPressEvent(e)
 
 
 def filter_expr(abbrev: str, value: Any) -> str:

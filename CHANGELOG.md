@@ -4,6 +4,37 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
+### Added
+- Large captures open in the background: frames stream into the window while the file loads, the UI stays responsive, and Esc cancels.
+- Window layout, dock arrangement, recent files (File > Open recent), filter history and saved filter buttons are remembered between sessions.
+- Saved filter buttons: Save filter turns the current display filter into a one-click button under the filter bar; right-click removes it.
+- Save (Ctrl+S) writes to the file last saved with Save as; Save as moved to Ctrl+Shift+S. Arbiter asks before discarding an unsaved live capture (Settings > Display can turn this off).
+- Navigation: next/previous frame with the same id (Ctrl+Down/Up), next/previous note (F3/Shift+F3), first/last frame (Ctrl+Home/End).
+- Copy selected frames as text or as a candump log, and copy the protocol tree (Edit menu and context menu).
+- The bus map sorts by any column, numerically.
+- A crash dialog with details (also written to crash.log) instead of the window disappearing on an unexpected error.
+- `arbiter read -e can.id,obd.value` prints fields as CSV, like `tshark -T fields`, with `--sep` for the separator.
+- Shell completion for the CLI (`arbiter --install-completion`).
+- `arbiter-gui --version`.
+- `scripts/bench.py`, a repeatable performance baseline.
+
+### Changed
+- Memory per frame cut from about 421 to 186 bytes: frame metadata is allocated only when a frame carries a note, the Info text of plain frames is derived on demand, and per-id periods live in a compact float array.
+- Opening files is about 40% faster; filtering on decoded fields is up to 15 times faster because only frames whose protocol can carry the filtered fields are dissected.
+- Agent (MCP) analyses are cached per capture state and settings, so repeated calls are nearly free (8 parallel agents: 156 s to under 4 s).
+- The standalone bundle is about 40 MB smaller (no Qt translations or GTK theme plugin; binaries stripped).
+
+### Fixed
+- Opening a file larger than the live-capture frame limit silently dropped its oldest frames; files now keep every frame.
+- The window did not pick up settings changed by the CLI or an agent when no settings file existed yet at startup.
+- CSV files containing NUL bytes crashed loading on Python 3.10 instead of reporting a malformed file.
+- Replay ran below the configured rate on machines whose timers wake late (macOS); the rate cap is now anchored to the schedule.
+- pcapng packet comments (direction, dataset labels, notes) are read back, so attack labels survive a save and reload.
+- The protocol tree no longer hides the text of the selected row; the bus map no longer overlaps its columns.
+- The undocumented 0x737/0x73F diagnostic pair is no longer reported as a security finding once it is learned as an ISO-TP channel.
+
 ## [0.1.0] - 2026-12-13
 
 ### Added

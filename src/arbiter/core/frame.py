@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 CAN_EFF_MASK = 0x1FFFFFFF
 CAN_SFF_MASK = 0x7FF
@@ -45,13 +45,24 @@ class Frame:
     tx: bool = False
     dlc: int = -1
     label: str = ""
-    meta: dict = field(default_factory=dict, repr=False, compare=False)
+    meta: dict | None = None  # rarely used (notes); None avoids a dict per frame
 
     def __post_init__(self) -> None:
         if self.dlc < 0:
             self.dlc = len_to_dlc(len(self.data)) if self.fd else len(self.data)
         if not self.extended and self.arbitration_id > CAN_SFF_MASK and not self.error:
             self.extended = True
+
+    def note(self) -> str:
+        return str(self.meta.get("note", "")) if self.meta else ""
+
+    def set_note(self, note: str) -> None:
+        if note:
+            if self.meta is None:
+                self.meta = {}
+            self.meta["note"] = note
+        elif self.meta:
+            self.meta.pop("note", None)
 
     @property
     def length(self) -> int:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QModelIndex, QRectF, Qt, Signal
+from PySide6.QtCore import QModelIndex, QRectF, QSortFilterProxyModel, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import theme
-from ..models import BusMapModel
+from ..models import SORT_ROLE, BusMapModel
 
 
 class _ByteDelegate(QStyledItemDelegate):
@@ -66,9 +66,14 @@ class BusMapPanel(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.model = BusMapModel()
+        self.model = BusMapModel(self)  # Qt parent: destroyed after the proxy that reads it
         self.view = QTableView()
-        self.view.setModel(self.model)
+        self.proxy = QSortFilterProxyModel(self)
+        self.proxy.setSourceModel(self.model)
+        self.proxy.setSortRole(SORT_ROLE)
+        self.view.setModel(self.proxy)
+        self.view.setSortingEnabled(True)
+        self.view.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         self.view.setItemDelegate(_ByteDelegate(self.model))
         self.view.verticalHeader().hide()
         self.view.setShowGrid(False)
@@ -82,7 +87,7 @@ class BusMapPanel(QWidget):
             self.view.setColumnWidth(c, w)
         self.view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.view.customContextMenuRequested.connect(self._menu)
-        self.view.doubleClicked.connect(lambda ix: self.filter_id.emit(self.model.rows[ix.row()].id_str))
+        self.view.doubleClicked.connect(lambda ix: self.filter_id.emit(ix.data(Qt.ItemDataRole.UserRole).id_str))
         self.static = QCheckBox("Hide unchanging ids")
         self.static.toggled.connect(self._toggle_static)
         self.summary = QLabel()
@@ -104,7 +109,7 @@ class BusMapPanel(QWidget):
         ix = self.view.indexAt(pos)
         if not ix.isValid():
             return
-        st = self.model.rows[ix.row()]
+        st = ix.data(Qt.ItemDataRole.UserRole)
         m = QMenu(self)
         m.addAction(f"Filter on 0x{st.id_str}", lambda: self.filter_id.emit(st.id_str))
         m.addAction(f"Infer fields of 0x{st.id_str}", lambda: self.infer_id.emit(st.id_str))

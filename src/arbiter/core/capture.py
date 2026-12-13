@@ -15,7 +15,7 @@ from typing import Any
 from . import dbc as dbcmod
 from . import formats
 from .dissect import custom
-from .dissect.engine import DissectConfig, Engine
+from .dissect.engine import DissectConfig, Engine, plain_info
 from .dissect.fields import Dissection
 from .filter import CompiledFilter, compile_filter, frame_resolver
 from .frame import Frame
@@ -99,7 +99,7 @@ class CaptureStore:
         self.engine = Engine(config)
         self.frames: list[Frame] = []
         self.protocols: list[str] = []
-        self.infos: list[str] = []
+        self.infos: list[str | None] = []  # None: plain frame, Info derived on demand
         self.base = 0  # absolute index of frames[0]
         self.lock = threading.RLock()
         self._cache: OrderedDict[int, Dissection] = OrderedDict()
@@ -166,9 +166,9 @@ class CaptureStore:
         n = min(n, len(self.frames))
         del self.frames[:n], self.protocols[:n], self.infos[:n]
         self.base += n
-        for d in (self.engine.events, self.engine.periods):
-            for k in [k for k in d if k < self.base]:
-                del d[k]
+        for k in [k for k in self.engine.events if k < self.base]:
+            del self.engine.events[k]
+        self.engine.periods.trim(self.base)
         for k in [k for k in self._cache if k < self.base]:
             del self._cache[k]
         if self.view is not None:
@@ -199,7 +199,9 @@ class CaptureStore:
     def summary(self, index: int) -> tuple[Frame, str, str]:
         with self.lock:
             i = index - self.base
-            return self.frames[i], self.protocols[i], self.infos[i]
+            f = self.frames[i]
+            info = self.infos[i]
+            return f, self.protocols[i], info if info is not None else plain_info(f)
 
     def dissect(self, index: int) -> Dissection:
         with self.lock:

@@ -210,7 +210,7 @@ def test_wireshark_reads_our_pcapng(tmp_path):
         parse_compact("18DAF110#0322F190", 1.1, "can0"),
         parse_compact("123##1" + "11" * 12, 1.2, "can1"),
     ]
-    fr[0].meta["note"] = "speed request"
+    fr[0].set_note("speed request")
     p = tmp_path / "w.pcapng"
     formats.save(p, fr)
     out = subprocess.run(
@@ -233,13 +233,11 @@ def test_csv_header_roundtrip_keeps_labels(tmp_path):
 
 def test_pcapng_keeps_labels_direction_and_notes(tmp_path):
     fr = [Frame(1, 0x244, b"\x01", label="T", tx=True), Frame(2, 0x110, b"\x02")]
-    fr[1].meta["note"] = "rpm lives here"
+    fr[1].set_note("rpm lives here")
     p = tmp_path / "n.pcapng"
     formats.save(p, fr)
     back = list(formats.load(p))
-    assert (
-        (back[0].label, back[0].tx) == ("T", True) and back[1].meta.get("note") == "rpm lives here" and not back[1].tx
-    )
+    assert (back[0].label, back[0].tx) == ("T", True) and back[1].note() == "rpm lives here" and not back[1].tx
 
 
 def test_csv_parser_errors_become_value_errors(tmp_path, monkeypatch):

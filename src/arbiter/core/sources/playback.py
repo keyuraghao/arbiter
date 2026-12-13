@@ -54,7 +54,7 @@ class FileSource(Source):
                 due = self._t0_wall + ((f.timestamp - self._t0_cap) / self.speed if self.speed else 0)
                 if due > now:
                     break
-                out.append(replace(f, timestamp=due if self.speed else now, meta={}))
+                out.append(replace(f, timestamp=due if self.speed else now, meta=None))
                 self._pos += 1
                 if len(out) >= 8192:
                     return out

@@ -86,7 +86,7 @@ def test_protocol_commands(tmp_path):
     ok(["protocol", "new", str(p), "--name", "acme"])
     assert "acme.speed" in ok(["protocol", "validate", str(p)])
     ok(["protocol", "add", str(p)])
-    assert str(p.resolve()) in ok(["config", "get", "dissect.protocol_files"])
+    assert str(p.resolve()) in json.loads(ok(["config", "get", "dissect.protocol_files"]))
 
 
 def test_vin_dtc_fields():
@@ -100,3 +100,12 @@ def test_replay_requires_confirmation(capture):
     assert r.exit_code == 1
     r = runner.invoke(app, ["replay", str(capture), "sim:", "--end", "50", "--speed", "0", "--arm"])
     assert r.exit_code == 0 and "50 frames replayed" in r.output
+
+
+def test_read_fields_csv(capture):
+    out = (
+        ok(["read", str(capture), "-Y", "obd.pid == 0x0c && obd.reply", "-e", "can.id,obd.value"]).strip().splitlines()
+    )
+    assert out[0] == "can.id,obd.value" and all(r.startswith("0x7E8,") for r in out[1:]) and len(out) > 3
+    r = runner.invoke(app, ["read", str(capture), "-e", "can.nope"])
+    assert r.exit_code == 2 and "unknown field" in r.output

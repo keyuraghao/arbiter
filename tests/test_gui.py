@@ -28,6 +28,7 @@ def win(app, isolated_settings):
     from arbiter.gui.main_window import MainWindow
 
     isolated_settings.set("mcp.gui_bridge", False)
+    isolated_settings.set("display.confirm_discard", False)
     theme.apply(app, "graphite", 10)
     w = MainWindow(isolated_settings)
     w.show()
@@ -75,7 +76,7 @@ def test_dissection_settings_redissect(app, win, isolated_settings, tmp_path):
 
     p = tmp_path / "c.log"
     formats.save(p, [parse_compact("705#05", 0), parse_compact("000#0105", 0.1)])
-    win.open_file(str(p))
+    win.open_file(str(p), wait=True)
     assert win.store.protocols == ["CAN", "CAN"]
     isolated_settings.set("dissect.canopen", True)
     spin(app, 0.2)
@@ -155,3 +156,83 @@ def test_icons_and_plot_render(app):
         tr.add(i * 0.01, i % 300)
     p.resize(600, 300)
     assert not p.grab().isNull()
+
+
+def test_streaming_open_navigation_copy_and_recent(app, win, tmp_path):
+    from arbiter.core import formats
+    from arbiter.core.sources.simulator import VehicleSimulator
+
+    p = tmp_path / "big.pcapng"
+    formats.save(p, VehicleSimulator(seed=3).generate(30))
+    win.open_file(str(p))
+    for _ in range(400):  # frames stream in while the UI keeps ticking
+        spin(app, 0.01)
+        if win._loader is None:
+            break
+    assert win._loader is None and win.store.count > 20000 and win.model.rowCount() == win.store.count
+    assert str(p) in win.ui["recent_files"]
+    win.select_frame(1)
+    first = win.store.frame(0)
+    win._jump_same_id(1)
+    assert win.store.frame(win._current_abs()).arbitration_id == first.arbitration_id and win._current_abs() > 0
+    win._jump_edge(-1)
+    assert win._current_abs() == win.store.count - 1
+    win.add_note(10, "here", "you")
+    win.add_note(500, "and here", "you")
+    win.select_frame(1)
+    win._jump_note(1)
+    assert win._current_abs() == 10
+    win._jump_note(1)
+    assert win._current_abs() == 500
+    win.select_frame(11)
+    win._copy("text")
+    assert QApplication.clipboard().text().startswith("11\t")
+    win._copy("tree")
+    assert "Controller Area Network" in QApplication.clipboard().text()
+
+
+def test_save_clears_dirty_and_ui_state_persists(app, win, tmp_path, isolated_settings):
+    from arbiter.gui.main_window import MainWindow
+
+    win.start_capture("sim:?seed=1")
+    spin(app, 0.5)
+    win.stop_capture()
+    assert win.dirty
+    out = tmp_path / "saved.pcapng"
+    assert win._write(str(out), False) and not win.dirty and win.saved_path == str(out)
+    win.filterbar.set_saved([{"name": "diag", "filter": "uds || obd"}])
+    win.ui["saved_filters"] = win.filterbar.saved
+    win._save_ui_state()
+    w2 = MainWindow(isolated_settings)
+    assert [e["filter"] for e in w2.filterbar.saved] == ["uds || obd"] and str(out) in w2.ui["recent_files"]
+    w2.close()
+
+
+def test_open_missing_and_corrupt_files(app, win, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: shown.append(a[2]))
+    win.open_file(str(tmp_path / "nope.log"))
+    bad = tmp_path / "bad.pcap"
+    bad.write_bytes(b"\xd4\xc3\xb2\xa1" + b"\x00" * 4)
+    win.open_file(str(bad), wait=True)
+    assert len(shown) == 2 and "does not exist" in shown[0] and "Cannot read" in shown[1]
+
+
+def test_bus_map_sorts_numerically(app, win):
+    from PySide6.QtCore import Qt
+
+    win.start_capture("sim:?seed=2")
+    spin(app, 1.5)
+    win.busmap.tick()
+    view = win.busmap.view
+    view.sortByColumn(1, Qt.SortOrder.DescendingOrder)
+    counts = [view.model().index(r, 1).data(Qt.ItemDataRole.UserRole).count for r in range(view.model().rowCount())]
+    assert counts == sorted(counts, reverse=True) and len(counts) > 10
+
+
+def test_gui_version_flag(capsys):
+    from arbiter.gui.app import main
+
+    assert main(["--version"]) == 0 and "arbiter-gui" in capsys.readouterr().out

@@ -9,6 +9,8 @@ from pathlib import Path
 from ..frame import CAN_EFF_MASK, Frame
 
 LINKTYPE_CAN_SOCKETCAN = 227
+# Snapshot length written by Arbiter's pcap writer. Readers ignore it; we use it to know the file is in network order.
+ARBITER_SNAPLEN = 65536 + 72
 CAN_EFF_FLAG = 0x80000000
 CAN_RTR_FLAG = 0x40000000
 CAN_ERR_FLAG = 0x20000000
@@ -62,7 +64,8 @@ def decode(buf: bytes, timestamp: float, channel: str = "", big_endian_id: bool 
 def _score(raw: int) -> int:
     """How plausible one 32-bit id word is: a clean 11-bit id scores 2, a 29-bit id scores 1, junk scores 0."""
     if raw & CAN_ERR_FLAG:
-        return 1 if not raw & (CAN_EFF_FLAG | CAN_RTR_FLAG) else 0
+        # real error frames carry only the class bits defined in linux/can/error.h (below 0x400)
+        return 1 if not raw & (CAN_EFF_FLAG | CAN_RTR_FLAG) and (raw & 0x1FFFFFFF) < 0x400 else 0
     if raw & CAN_EFF_FLAG:
         # a little-endian 11-bit id read big-endian looks extended with the low 16 bits zero, which real 29-bit ids almost never are
         return 1 if raw & 0xFFFF else 0
@@ -81,7 +84,7 @@ def _big_endian_ids(bufs: list[bytes]) -> bool:
     le_ok = sum(1 for v in le_vals if _score(v))
     le_ids = {v & 0x1FFFFFFF for v in le_vals}
     n = len(sample)
-    return not (le_ok >= 0.9 * n and be_ok <= 0.5 * n and len(le_ids) >= 2)
+    return not (le_ok >= 0.9 * n and be_ok <= 0.1 * n and len(le_ids) >= 2)
 
 
 def read(path: str | Path) -> Iterator[Frame]:
@@ -95,7 +98,10 @@ def read(path: str | Path) -> Iterator[Frame]:
     by_iface: dict[str, list[bytes]] = {}
     for _ts, name, buf, _c in packets:
         by_iface.setdefault(name, []).append(buf)
-    ours = b"Arbiter " in raw[:256]  # our pcapng writer tags the section header; we always write network order
+    # our writers always use network order: pcapng tags the section header, pcap uses a distinctive snapshot length
+    ours = b"Arbiter " in raw[:256] or (
+        len(raw) >= 20 and raw[:4] == b"\xd4\xc3\xb2\xa1" and struct.unpack("<I", raw[16:20])[0] == ARBITER_SNAPLEN
+    )
     order = {name: True if ours else _big_endian_ids(bufs) for name, bufs in by_iface.items()}
     for ts, name, buf, comment in packets:
         frame = decode(buf, ts, name, order[name])
@@ -117,7 +123,7 @@ def _apply_comment(frame: Frame, comment: str) -> None:
         else:
             rest.append(word)
     if rest:
-        frame.meta["note"] = " ".join(rest)
+        frame.set_note(" ".join(rest))
 
 
 def _read_pcap(raw: bytes) -> list[tuple[float, str, bytes]]:
@@ -199,7 +205,7 @@ def _read_pcapng(raw: bytes) -> list[tuple[float, str, bytes, str]]:
 def write_pcap(path: str | Path, frames: Iterable[Frame]) -> int:
     count = 0
     with Path(path).open("wb") as fh:
-        fh.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 72, LINKTYPE_CAN_SOCKETCAN))
+        fh.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, ARBITER_SNAPLEN, LINKTYPE_CAN_SOCKETCAN))
         for f in frames:
             pkt = encode(f)
             sec = int(f.timestamp)
@@ -245,8 +251,10 @@ def write_pcapng(path: str | Path, frames: Iterable[Frame]) -> int:
             comments.append("tx")
         if f.label:
             comments.append(f"label={f.label}")
-        if f.meta.get("note"):
-            comments.append(str(f.meta["note"]))
+        if f.meta:
+            note = f.note()
+            if note:
+                comments.append(note)
         opts = (_option(1, " ".join(comments).encode()) + _option(0, b"")) if comments else b""
         out += _block(
             6, struct.pack("<IIIII", ifaces[name], ticks >> 32, ticks & 0xFFFFFFFF, len(pkt), len(pkt)) + padded + opts

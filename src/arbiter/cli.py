@@ -21,7 +21,7 @@ from .core.filter import FilterError, compile_filter
 from .core.settings import BY_KEY, SCHEMA, settings
 
 app = typer.Typer(
-    add_completion=False,
+    add_completion=True,
     no_args_is_help=True,
     rich_markup_mode="rich",
     help="Arbiter: CAN bus analyzer for vehicle security research. Run [bold]arbiter-gui[/] for the desktop app.",
@@ -88,6 +88,53 @@ def _print_rows(rows: list[dict]) -> None:
         console.print(line, overflow="ellipsis", no_wrap=True, crop=True)
 
 
+HEX_FIELDS = {
+    "can.id",
+    "uds.sid",
+    "uds.rejected_sid",
+    "uds.did",
+    "uds.nrc",
+    "obd.pid",
+    "obd.mode",
+    "j1939.src",
+    "j1939.dst",
+}
+
+
+def _print_fields(store, idx: list[int], names: list[str], sep: str) -> None:
+    """tshark -T fields: one CSV row per frame; repeated occurrences are joined with ';'."""
+    from .core.dissect import FIELDS
+    from .core.dissect import canopen as _c  # noqa: F401  (field registration)
+    from .core.dissect import j1939 as _j  # noqa: F401
+    from .core.filter import BASE_FIELDS, frame_resolver
+
+    unknown = [n for n in names if n not in FIELDS]
+    if unknown:
+        _fail(f"unknown field(s): {', '.join(unknown)}; see `arbiter fields`")
+    print(sep.join(names))
+    deep = any(n not in BASE_FIELDS for n in names)
+
+    def fmt(name: str, v) -> str:
+        if isinstance(v, (bytes, bytearray)):
+            return v.hex()
+        if isinstance(v, bool):
+            return "1" if v else "0"
+        if isinstance(v, int) and name in HEX_FIELDS:
+            return f"0x{v:X}"
+        if isinstance(v, float):
+            return f"{v:.6f}" if name == "frame.time" else f"{v:g}"
+        return str(v)
+
+    for i in idx:
+        if deep:
+            vals = store.dissect(i).fields()
+            row = [";".join(fmt(n, v) for v in vals.get(n, [])) for n in names]
+        else:
+            get = frame_resolver(store.frame(i), i + 1)
+            row = [";".join(fmt(n, v) for v in get(n)) for n in names]
+        print(sep.join(row))
+
+
 def _print_tree(d: dict) -> None:
     def add(node, item):
         child = node.add(item["label"])
@@ -136,6 +183,10 @@ def read(
     count: int = typer.Option(0, "-c", help="Stop after this many matching frames (0 = all)."),
     verbose: bool = typer.Option(False, "-V", help="Print the full protocol tree of each frame."),
     as_json: bool = typer.Option(False, "--json", help="Emit JSON lines."),
+    fields: str = typer.Option(
+        "", "-e", "--fields", help="Print these fields as CSV, like tshark -T fields: -e frame.time,can.id,obd.value"
+    ),
+    separator: str = typer.Option(",", "--sep", help="Separator for --fields output."),
 ) -> None:
     """Read a capture file and print frames (like tshark -r)."""
     _check_filter(display_filter)
@@ -143,6 +194,9 @@ def read(
     idx = store.select(display_filter) if display_filter else list(range(store.count))
     if count:
         idx = idx[:count]
+    if fields:
+        _print_fields(store, idx, [f.strip() for f in fields.split(",") if f.strip()], separator)
+        return
     if as_json:
         for i in idx:
             print(json.dumps(store.dissect(i).to_dict() if verbose else service.frame_rows(store, [i])[0]))

@@ -183,6 +183,13 @@ SCHEMA: tuple[Option, ...] = (
     Option("display.colorize", "bool", True, "Colour rows by protocol", ""),
     Option("display.autoscroll", "bool", True, "Follow live capture", ""),
     Option(
+        "display.confirm_discard",
+        "bool",
+        True,
+        "Ask before discarding an unsaved live capture",
+        "When closing, opening a file or starting a new capture.",
+    ),
+    Option(
         "display.refresh_ms",
         "int",
         100,

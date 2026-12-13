@@ -17,8 +17,8 @@ C_NO, C_TIME, C_CH, C_ID, C_PROTO, C_DLC, C_DATA, C_INFO = range(8)
 
 
 class PacketModel(QAbstractTableModel):
-    def __init__(self, store: CaptureStore) -> None:
-        super().__init__()
+    def __init__(self, store: CaptureStore, parent=None) -> None:
+        super().__init__(parent)
         self.store = store
         self._rows = 0
         self._generation = store.generation
@@ -163,13 +163,14 @@ class PacketModel(QAbstractTableModel):
 
 
 BM_COLUMNS = ["ID", "Count", "Period ms", "Data", "Changes"]
+SORT_ROLE = int(Qt.ItemDataRole.UserRole) + 1
 
 
 class BusMapModel(QAbstractTableModel):
     """One row per id; data cells are painted by BusMapDelegate with fading change highlights."""
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
         self.map = BusMap()
         self.rows: list[IdStats] = []
         self.hide_static = False
@@ -223,6 +224,17 @@ class BusMapModel(QAbstractTableModel):
             ][col]
         if role == Qt.ItemDataRole.UserRole:
             return s
+        if role == SORT_ROLE:
+            # Qt compares sort keys in C++: they must be plain numbers or strings, never Python tuples or bytes.
+            if col == 0:
+                return (1 << 32 if s.extended else 0) + s.can_id
+            if col == 1:
+                return s.count
+            if col == 2:
+                return float(s.period)
+            if col == 3:
+                return s.data.hex()
+            return sum(s.byte_changes)
         if role == Qt.ItemDataRole.TextAlignmentRole and col in (1, 2, 4):
             return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         return None

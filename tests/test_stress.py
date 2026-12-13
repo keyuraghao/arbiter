@@ -87,10 +87,11 @@ def test_gui_one_million_rows(million):
     app = QApplication.instance() or QApplication([])
     s = settings()
     s.set("mcp.gui_bridge", False)
+    s.set("display.confirm_discard", False)
     w = MainWindow(s)
     w.show()
     t0 = time.perf_counter()
-    w.open_file(str(million))
+    w.open_file(str(million), wait=True)
     load = time.perf_counter() - t0
     times = []
     for row in (0, 250_000, 500_000, 999_999):

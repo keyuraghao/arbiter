@@ -54,6 +54,7 @@ def icons_out() -> None:
 def main() -> None:
     s = settings()
     s.set("mcp.gui_bridge", False)
+    s.set("display.confirm_discard", False)
     s.set("display.font_size", 10)
     theme.apply(app, "graphite", 10)
     icons_out()
@@ -65,7 +66,7 @@ def main() -> None:
     spin(14)
     w.apply_filter("uds || obd")
     spin(0.5)
-    vin = next((i for i in w.store.indices() if "VIN 1G1" in w.store.infos[i - w.store.base]), None)
+    vin = next((i for i in w.store.indices() if "VIN 1G1" in w.store.summary(i)[2]), None)
     if vin is not None:
         w.select_frame(vin + 1)
         top = w.tree.topLevelItem(w.tree.topLevelItemCount() - 1)
@@ -95,7 +96,7 @@ def main() -> None:
 
     path = Path(os.environ["ARBITER_CONFIG_DIR"]) / "attack.pcapng"
     formats.save(path, VehicleSimulator(seed=9, attack="injection").generate(25))
-    w.open_file(str(path))
+    w.open_file(str(path), wait=True)
     w.rescan_expert()
     w.apply_filter('frame.label == "T" || can.id == 0x244')
     spin(0.5)
