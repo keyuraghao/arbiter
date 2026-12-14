@@ -8,4 +8,4 @@ Icon=arbiter
 Terminal=false
 Categories=Development;Network;Electronics;
 MimeType=application/vnd.tcpdump.pcap;application/x-pcapng;
-StartupWMClass=arbiter
+StartupWMClass=Arbiter

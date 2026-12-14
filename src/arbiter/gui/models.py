@@ -7,10 +7,35 @@ from typing import Any
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from PySide6.QtGui import QBrush, QColor
+from PySide6.QtWidgets import QTableWidgetItem
 
 from ..core.analysis.stats import BusMap, IdStats
 from ..core.capture import CaptureStore
 from . import theme
+
+
+def sort_key(v: Any) -> tuple:
+    """Numbers before text, numbers compared as numbers, so a header click never sorts 10 before 9."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return (0, v, "")
+    return (1, 0, str(v))
+
+
+class SortItem(QTableWidgetItem):
+    """A QTableWidget cell that sorts by a key rather than by its display text."""
+
+    def __init__(self, value: Any, key: Any = None) -> None:
+        super().__init__()
+        self.setData(Qt.ItemDataRole.DisplayRole, value)
+        self.key = sort_key(value if key is None else key)
+
+    def set_value(self, value: Any, key: Any = None) -> None:
+        self.key = sort_key(value if key is None else key)
+        self.setData(Qt.ItemDataRole.DisplayRole, value)
+
+    def __lt__(self, other: QTableWidgetItem) -> bool:
+        return self.key < getattr(other, "key", sort_key(other.text()))
+
 
 COLUMNS = ["No.", "Time", "Interface", "ID", "Proto", "DLC", "Data", "Info"]
 C_NO, C_TIME, C_CH, C_ID, C_PROTO, C_DLC, C_DATA, C_INFO = range(8)
@@ -27,6 +52,13 @@ class PacketModel(QAbstractTableModel):
         self.notes: dict[int, str] = {}
         self._first_ts: float | None = None
         self._mono = None
+        # Sorting. Column No. needs no keys: ascending is the store's order and descending is its mirror.
+        # Any other column keeps one key per row and a permutation, `_order[display row] = natural row`.
+        self.sort_column = C_NO
+        self.sort_descending = False
+        self._keys: list[Any] = []
+        self._order: list[int] | None = None
+        self._inv: list[int] = []
 
     def set_store(self, store: CaptureStore) -> None:
         self.beginResetModel()
@@ -35,6 +67,7 @@ class PacketModel(QAbstractTableModel):
         self._generation = store.generation
         self._first_ts = None
         self.notes = {}
+        self._rebuild_order()
         self.endResetModel()
 
     def set_mono(self, font) -> None:
@@ -53,20 +86,120 @@ class PacketModel(QAbstractTableModel):
         if gen != self._generation or n < self._rows:
             self.beginResetModel()
             self._rows, self._generation = n, gen
+            self._rebuild_order()
             self.endResetModel()
             return 0
         added = n - self._rows
-        if added > 0:
-            self.beginInsertRows(QModelIndex(), self._rows, n - 1)
+        if added <= 0:
+            return 0
+        old = self._rows
+        if self._order is None:
+            first = 0 if self.sort_descending else old  # newest frames go on top when No. is descending
+            self.beginInsertRows(QModelIndex(), first, first + added - 1)
             self._rows = n
             self.endInsertRows()
+            return added
+        # Keyed sort: append the new rows at the end, then move everything into place in one layout change.
+        with self.store.lock:
+            self._keys.extend(self._key(self._abs_natural(k)) for k in range(old, n))
+        self.beginInsertRows(QModelIndex(), old, n - 1)
+        self._rows = n
+        self._order.extend(range(old, n))
+        self._inv.extend(range(old, n))
+        self.endInsertRows()
+        self._relayout(self._sort_order)
         return added
+
+    @property
+    def newest_at_top(self) -> bool:
+        """True when live frames appear at the top of the list, so autoscroll should follow the top."""
+        return self._order is None and self.sort_descending
+
+    # ---- sorting -------------------------------------------------------
+    def sort(self, column: int, order: Qt.SortOrder = Qt.SortOrder.AscendingOrder) -> None:
+        desc = order == Qt.SortOrder.DescendingOrder
+        if (column, desc) == (self.sort_column, self.sort_descending) and self._keyed() == (self._order is not None):
+            return
+        self.sort_column, self.sort_descending = column, desc
+        self._relayout(self._rebuild_order)
+
+    def resort(self) -> None:
+        """Recompute the order after something that changes the keys, such as the time format."""
+        self._relayout(self._rebuild_order)
+
+    def _keyed(self) -> bool:
+        if self.sort_column == C_NO:
+            return False
+        if self.sort_column == C_TIME:
+            return self.time_format not in ("relative", "absolute") or not self.store.monotonic
+        return True
+
+    def _relayout(self, change) -> None:
+        """Run `change` inside a layout change, keeping selection and current row on the same frames."""
+        self.layoutAboutToBeChanged.emit()
+        persistent = self.persistentIndexList()
+        naturals = [self._natural(ix.row()) for ix in persistent]
+        change()
+        self.changePersistentIndexList(
+            persistent, [self.index(self._display(k), ix.column()) for ix, k in zip(persistent, naturals, strict=True)]
+        )
+        self.layoutChanged.emit()
+
+    def _rebuild_order(self) -> None:
+        if not self._keyed():
+            self._keys, self._order, self._inv = [], None, []
+            return
+        with self.store.lock:
+            self._keys = [self._key(self._abs_natural(k)) for k in range(self._rows)]
+        self._order = list(range(self._rows))
+        self._sort_order()
+
+    def _sort_order(self) -> None:
+        # Python's sort is stable, also with reverse=True, so equal keys stay in capture order.
+        assert self._order is not None
+        self._order.sort(key=self._keys.__getitem__, reverse=self.sort_descending)
+        self._inv = [0] * len(self._order)
+        for d, k in enumerate(self._order):
+            self._inv[k] = d
+
+    def _key(self, idx: int) -> Any:
+        f, proto, info = self.store.summary(idx)
+        col = self.sort_column
+        if col == C_TIME:
+            if self.time_format in ("delta", "delta_same_id"):
+                return float(self._time(idx, f))
+            return f.timestamp
+        if col == C_CH:
+            return ("TX " if f.tx else "") + f.channel
+        if col == C_ID:
+            return (f.extended, f.arbitration_id)
+        if col == C_PROTO:
+            return proto
+        if col == C_DLC:
+            return f.dlc
+        if col == C_DATA:
+            return (f.remote, f.data)
+        return info
+
+    def _natural(self, row: int) -> int:
+        """Display row to its position in capture (or filtered) order."""
+        if self._order is not None:
+            return self._order[row]
+        return self._rows - 1 - row if self.sort_descending else row
+
+    def _display(self, natural: int) -> int:
+        if self._order is not None:
+            return self._inv[natural]
+        return self._rows - 1 - natural if self.sort_descending else natural
+
+    def _abs_natural(self, natural: int) -> int:
+        if self.store.view is not None:
+            return self.store.view[natural]
+        return self.store.base + natural
 
     def abs_index(self, row: int) -> int:
         with self.store.lock:
-            if self.store.view is not None:
-                return self.store.view[row]
-            return self.store.base + row
+            return self._abs_natural(self._natural(row))
 
     def row_of(self, abs_index: int) -> int | None:
         with self.store.lock:
@@ -74,9 +207,11 @@ class PacketModel(QAbstractTableModel):
                 import bisect
 
                 k = bisect.bisect_left(self.store.view, abs_index)
-                return k if k < len(self.store.view) and self.store.view[k] == abs_index else None
+                if k < len(self.store.view) and self.store.view[k] == abs_index and k < self._rows:
+                    return self._display(k)
+                return None
             r = abs_index - self.store.base
-            return r if 0 <= r < self._rows else None
+            return self._display(r) if 0 <= r < self._rows else None
 
     def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:  # noqa: B008
         return 0 if parent.isValid() else self._rows
