@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-13
+
 ### Added
 - Click a packet list header to sort by that column, and click it again to reverse the order. The selected frame stays selected, go-to-frame still finds it, and live frames land in sorted position (newest on top when No. is descending, with autoscroll following the top).
 - The Expert and Diagnostics panels sort on a header click too, with frame numbers, counts and latencies compared as numbers and severities ordered by rank.

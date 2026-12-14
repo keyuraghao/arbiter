@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "arbiter-can"
-version = "0.3.0"
+version = "0.3.1"
 description = "CAN bus analyzer for vehicle security research: a Wireshark-style desktop GUI, a tshark-style CLI and a deeply integrated MCP server over one engine with ISO-TP, OBD-II, UDS, J1939, CANopen and DBC dissection, signal inference, capture diffing and passive fingerprinting."
 readme = "README.md"
 license = { file = "LICENSE" }
