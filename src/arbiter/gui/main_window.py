@@ -46,7 +46,7 @@ from ..core.dissect import FIELDS
 from ..core.dissect.fields import Item
 from ..core.filter import FilterError, compile_filter
 from ..core.session import CaptureSession
-from ..core.settings import Settings
+from ..core.settings import BY_KEY, Settings, coerce
 from ..core.sources import SourceError
 from ..core.sources.simulator import VehicleSimulator
 from . import dialogs, icons, theme
@@ -594,13 +594,24 @@ class MainWindow(QMainWindow):
 
     def _settings_file_changed(self, path: str) -> None:
         """Another process (CLI, agent) changed the settings file: apply what differs, live."""
-        fresh = Settings.load(Path(path))
-        for k, v in fresh.as_dict().items():
-            if self.settings.get(k) != v:
-                try:
-                    self.settings.set(k, v, persist=False)
-                except ValueError:
-                    pass
+        # Only apply keys present in a file that parsed. A transient read failure (Windows reports the change while the
+        # writer is still replacing the file) must never reset live values to their defaults.
+        try:
+            raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            QTimer.singleShot(150, lambda: Path(path).exists() and self._settings_file_changed(path))
+            return
+        if not isinstance(raw, dict):
+            return
+        for k, v in raw.items():
+            if k not in BY_KEY:
+                continue
+            try:
+                clean = coerce(BY_KEY[k], v)
+            except (ValueError, TypeError):
+                continue
+            if self.settings.get(k) != clean:
+                self.settings.set(k, clean, persist=False)
         if path not in self.watcher.files() and Path(path).exists():
             self.watcher.addPath(path)
 
@@ -805,6 +816,7 @@ class MainWindow(QMainWindow):
     def _finish_load(self) -> None:
         path, result, cancel = self._load_info
         self._loader = None
+        self.model.refresh()  # show the last batch now rather than on the next tick
         if "error" in result and self.store.count == 0:
             QMessageBox.warning(self, "Open capture", f"Cannot read {path}:\n{result['error']}")
             return

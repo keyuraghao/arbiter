@@ -236,3 +236,17 @@ def test_gui_version_flag(capsys):
     from arbiter.gui.app import main
 
     assert main(["--version"]) == 0 and "arbiter-gui" in capsys.readouterr().out
+
+
+def test_settings_reload_ignores_half_written_file(app, win, isolated_settings):
+    isolated_settings.set("display.time_format", "absolute")
+    spin(app, 0.1)
+    path = isolated_settings.path
+    path.write_text('{"display.time_for')  # the watcher can fire while another process is mid-write
+    win._settings_file_changed(str(path))
+    assert isolated_settings.get("display.time_format") == "absolute"
+    path.write_text('{"display.time_format": "delta"}')  # a complete file with only one key changes only that key
+    win._settings_file_changed(str(path))
+    assert (
+        isolated_settings.get("display.time_format") == "delta" and isolated_settings.get("capture.bitrate") == 500000
+    )
