@@ -62,6 +62,7 @@ class Workspace:
         allow: list[str] | None = None,
         allow_replay: bool = False,
         allow_physical: bool = False,
+        allow_scan: bool = False,
         s: Settings | None = None,
     ) -> None:
         roots = list(allow or []) + _allowed_from_env()
@@ -69,7 +70,8 @@ class Workspace:
             roots = [os.getcwd()]
         self.roots = [Path(r).expanduser().resolve() for r in roots]
         self.allow_replay = allow_replay
-        self.allow_physical = allow_physical and allow_replay
+        self.allow_physical = allow_physical and (allow_replay or allow_scan)
+        self.allow_scan = allow_scan
         self.settings = s or settings()
         self.entries: dict[str, Entry] = {}
         self.replays: dict[str, tuple[Replayer, Any]] = {}
@@ -183,6 +185,7 @@ class Workspace:
             "version": __version__,
             "allowed_directories": [str(r) for r in self.roots],
             "replay_tools": "enabled" if self.allow_replay else "disabled (start with --allow-replay)",
+            "scan_tool": "enabled" if self.allow_scan else "disabled (start with --allow-scan)",
             "physical_replay": self.allow_physical,
             "captures": [self.summary(cid) for cid in self.entries],
             "replays": {rid: r.status.__dict__ for rid, (r, _) in self.replays.items()},
@@ -739,6 +742,53 @@ class Workspace:
             "steps_left": sess.steps_left(),
             "next": f"check whether the action happened, then call bisect_step(session_id='{session_id}', reproduced=true|false)",
         }
+
+    # ---- diagnostic discovery (active) ---------------------------------------------------
+    def scan_diagnostics(
+        self,
+        source: str,
+        ids: str | None = None,
+        did_start: int = 0xF180,
+        did_end: int = 0xF1FF,
+        extended: bool = False,
+        include_write_services: bool = False,
+        rate: float = 80.0,
+    ) -> dict[str, Any]:
+        """Discover ECUs and their services, sessions and data identifiers by probing a bus. Requires --allow-scan."""
+        from ..core import scan as scanmod
+        from ..core.service import scan_diagnostics as run
+
+        if not self.allow_scan:
+            raise WorkspaceError("diagnostic discovery is disabled; restart the server with --allow-scan")
+        if not 0 <= did_start <= did_end <= 0xFFFF:
+            raise WorkspaceError("DID range must be within 0x0000-0xFFFF and start <= end")
+        if (did_end - did_start) > 4096:
+            raise WorkspaceError("DID range is too wide for one call (max 4096); narrow did_start/did_end")
+        # if the source names a running live capture, probe that session's source with the reader paused
+        live = self.entries.get(source)
+        if live is not None and live.session is not None and live.session.running:
+            if not live.session.source.can_send:
+                raise WorkspaceError(f"{source} is a capture that cannot transmit")
+            src = live.session.source
+            if not src.virtual and not self.allow_physical:
+                raise WorkspaceError(
+                    f"{source} is a physical bus; the server must run with --allow-physical to scan it"
+                )
+            cfg = scanmod.ScanConfig(rate=rate, extended=extended, include_write_services=include_write_services)
+            try:
+                scanner = scanmod.DiagnosticScanner(src, cfg, confirm_physical=self.allow_physical).arm()
+            except scanmod.ScanError as exc:
+                raise WorkspaceError(str(exc)) from exc
+            id_iter = [i for term in ids.replace(",", " ").split() for i in scanmod.id_range(term)] if ids else None
+            live.session.pause()
+            try:
+                return scanmod.full_scan(scanner, id_iter, (did_start, did_end)).to_dict()
+            finally:
+                live.session.resume()
+        try:
+            return run(source, ids, (did_start, did_end), extended, include_write_services, rate, self.allow_physical)
+        except (ValueError, scanmod.ScanError) as exc:
+            raise WorkspaceError(str(exc)) from exc
 
     # ---- GUI bridge ------------------------------------------------------------------------
     def _gui(self):

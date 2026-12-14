@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-13
+
+### Added
+- Active diagnostic discovery (CaringCaribou-style), the first transmitting tool in Arbiter: find ECUs on a bus, then for each one the UDS services it supports, the diagnostic sessions it enters and the data identifiers it reads out, including undocumented ones. Available as `arbiter scan`, as the GUI Analyze menu's "Discover ECUs and UDS services", and as the MCP tool `scan_diagnostics`.
+- Guards on discovery matching replay: armed per scan, rate-capped, stoppable; physical buses refused without explicit confirmation; state-changing services (SecurityAccess, routines, writes, reset) skipped unless opted in; the MCP tool is registered only with `--allow-scan`.
+- The virtual vehicle now answers like a real ECU, with a defined supported-service and data-identifier set per ECU, so discovery can be learned and tested without hardware.
+
+### Security
+- Diagnostic discovery transmits; see docs/scan.md and SECURITY.md. It never probes state-changing services or scans a physical bus by default.
+
 ## [0.2.1] - 2026-12-13
 
 ### Fixed

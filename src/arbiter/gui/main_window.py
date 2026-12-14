@@ -547,6 +547,8 @@ class MainWindow(QMainWindow):
         a.addAction(self._act("Diff baseline vs action...", self.diff_dialog))
         a.addAction(self._act("Correlate with OBD PID / signal...", self.correlate_dialog))
         a.addAction(self._act("Fingerprint vehicle", self.fingerprint_dialog))
+        a.addSeparator()
+        a.addAction(self._act("Discover ECUs and UDS services (active)...", self.scan_dialog))
         a.addAction(self._act("Expert information (full rescan)", self.rescan_expert))
         a.addSeparator()
         a.addAction(self._act("Define protocol...", lambda: self.protocol_dialog(None), "Ctrl+P"))
@@ -1357,6 +1359,72 @@ class MainWindow(QMainWindow):
             res["candidates"],
             ["summary", "r", "suggested_factor", "offset", "samples"],
             on_activate=lambda row: self._filter_to(f"can.id == {row['summary'].split()[0]}"),
+        ).exec()
+
+    def scan_dialog(self) -> None:
+        """Actively probe the live source for ECUs and undocumented UDS services. Only available during a live capture."""
+        if self.session is None or not self.session.running or not self.session.source.can_send:
+            QMessageBox.information(
+                self,
+                "Diagnostic discovery",
+                "Start a capture on a bus that can transmit first (the Virtual vehicle works without hardware). Discovery sends "
+                "diagnostic requests on that bus and reports which ECUs, services, sessions and data identifiers answer.",
+            )
+            return
+        src = self.session.source
+        if (
+            not src.virtual
+            and QMessageBox.question(
+                self,
+                "Diagnostic discovery",
+                f"{src.describe()} is a physical bus. Actively transmit diagnostic probes onto it?",
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        from ..core import scan as scanmod
+
+        try:
+            scanner = scanmod.DiagnosticScanner(
+                src, scanmod.ScanConfig(rate=120), confirm_physical=not src.virtual
+            ).arm()
+        except scanmod.ScanError as exc:
+            QMessageBox.warning(self, "Diagnostic discovery", str(exc))
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        self.session.pause()  # take exclusive use of the source while probing
+        try:
+            report = scanmod.full_scan(scanner)
+        finally:
+            self.session.resume()
+            QApplication.restoreOverrideCursor()
+        rows = []
+        for r in report.responders:
+            rid = r.request_id
+            svcs = ", ".join(f"{s.name.split()[0]}({s.response.split(':')[0]})" for s in report.services.get(rid, []))
+            sess = " ".join(f"0x{x:02X}" for x in report.sessions.get(rid, []))
+            dids = ", ".join(f"{d.to_dict()['did']}={d.text or d.value_hex}" for d in report.dids.get(rid, []))
+            rows.append(
+                {
+                    "ECU": r.to_dict()["request_id"],
+                    "responds": r.to_dict()["response_id"],
+                    "services": svcs,
+                    "sessions": sess,
+                    "data identifiers": dids,
+                }
+            )
+        if not rows:
+            QMessageBox.information(
+                self, "Diagnostic discovery", "No ECUs responded. Check the bitrate and that the bus is active."
+            )
+            return
+        dialogs.ResultsDialog(
+            self,
+            "Diagnostic discovery",
+            f"{len(rows)} ECU(s) found by probing {src.describe()}. State-changing services were not probed.",
+            rows,
+            ["ECU", "responds", "sessions", "services", "data identifiers"],
+            on_activate=lambda row: self._filter_to(f"can.id == {row['ECU']} || can.id == {row['responds']}"),
         ).exec()
 
     def fingerprint_dialog(self) -> None:

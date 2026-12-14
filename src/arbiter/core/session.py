@@ -28,6 +28,9 @@ class CaptureSession:
         self.received = 0
         self.started = 0.0
         self._stop = threading.Event()
+        self._paused = threading.Event()
+        self._idle = threading.Event()
+        self._idle.set()
         self._thread: threading.Thread | None = None
         self._rate: deque[tuple[float, int]] = deque(maxlen=50)
 
@@ -46,6 +49,11 @@ class CaptureSession:
     def _run(self) -> None:
         try:
             while not self._stop.is_set():
+                if self._paused.is_set():
+                    self._idle.set()
+                    self._stop.wait(0.02)
+                    continue
+                self._idle.clear()
                 frames = self.source.read(0.05)
                 if frames:
                     self.received += self.store.extend(frames)
@@ -74,6 +82,14 @@ class CaptureSession:
         self._stop.set()
         if self._thread is not None and self._thread is not threading.current_thread():
             self._thread.join(timeout)
+
+    def pause(self, timeout: float = 2.0) -> bool:
+        """Stop reading the source but keep it open, so another consumer (a scan) can use it exclusively. Returns True once the reader is idle."""
+        self._paused.set()
+        return self._idle.wait(timeout)
+
+    def resume(self) -> None:
+        self._paused.clear()
 
     def wait(self, timeout: float | None = None) -> None:
         if self._thread is not None:

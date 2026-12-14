@@ -262,6 +262,21 @@ def build(ws: Workspace) -> MCPServer:
         """Drive the virtual vehicle like ICSim's control panel: accelerate (true/false), auto (scripted drive), doors (lock bitmask 0-15), turn_left, turn_right."""
         return ws.simulator_control(capture_id, control, value)
 
+    if ws.allow_scan:
+
+        @tool(active)
+        def scan_diagnostics(
+            source: str,
+            ids: str | None = None,
+            did_start: int = 0xF180,
+            did_end: int = 0xF1FF,
+            extended: bool = False,
+            include_write_services: bool = False,
+            rate: float = 80.0,
+        ) -> dict:
+            """Actively discover ECUs and their undocumented UDS services, sessions and data identifiers on a bus (CaringCaribou-style). This TRANSMITS. `source` is a URI (sim:, can0, slcan:...). ids is a hex range like "7E0-7EF" (default 0x700-0x7F7, or 0x18DAxxF1 with extended). State-changing services (SecurityAccess, routines, writes, reset) are probed only with include_write_services=true. Physical buses are refused unless the server allows them. Try source "sim:" first."""
+            return ws.scan_diagnostics(source, ids, did_start, did_end, extended, include_write_services, rate)
+
     if ws.allow_replay:
 
         @tool(active)
@@ -425,9 +440,10 @@ def run(
     allow: list[str] | None = None,
     allow_replay: bool = False,
     allow_physical: bool = False,
+    allow_scan: bool = False,
     preopen: list[str] | None = None,
 ) -> None:
-    ws = Workspace(allow, allow_replay, allow_physical)
+    ws = Workspace(allow, allow_replay, allow_physical, allow_scan)
     for p in preopen or []:
         try:
             ws.open_capture(p)
@@ -455,9 +471,10 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--allow", action="append", default=[])
     ap.add_argument("--allow-replay", action="store_true")
+    ap.add_argument("--allow-scan", action="store_true", help="expose the active diagnostic discovery tool")
     ap.add_argument("--allow-physical", action="store_true")
     a = ap.parse_args(argv)
-    run(a.transport, a.host, a.port, a.allow, a.allow_replay, a.allow_physical, a.captures)
+    run(a.transport, a.host, a.port, a.allow, a.allow_replay, a.allow_physical, a.allow_scan, a.captures)
 
 
 if __name__ == "__main__":

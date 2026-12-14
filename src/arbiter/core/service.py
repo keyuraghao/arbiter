@@ -206,3 +206,42 @@ def decode_dtc_text(code: str) -> dict[str, str]:
         code = decode_dtc(b[0], b[1])
     raw = encode_dtc(code)
     return {"dtc": code, "raw": raw.hex().upper(), "meaning": dtc_range_hint(code)}
+
+
+def scan_diagnostics(
+    source_uri: str,
+    ids: str | None = None,
+    did_range: tuple[int, int] = (0xF180, 0xF1FF),
+    extended: bool = False,
+    include_write_services: bool = False,
+    rate: float = 80.0,
+    confirm_physical: bool = False,
+    progress=None,
+) -> dict:
+    """Open a source, discover ECUs and their services, sessions and data identifiers, then close. Returns JSON-ready data.
+
+    This transmits. It refuses a physical bus unless confirm_physical is True, and never probes state-changing services
+    unless include_write_services is True.
+    """
+    from . import scan as scanmod
+    from .sources import SourceError, open_source
+
+    try:
+        src = open_source(source_uri)
+        src.open()
+    except (SourceError, ValueError) as exc:
+        raise ValueError(str(exc)) from exc
+    try:
+        cfg = scanmod.ScanConfig(rate=rate, extended=extended, include_write_services=include_write_services)
+        try:
+            scanner = scanmod.DiagnosticScanner(src, cfg, confirm_physical=confirm_physical)
+        except scanmod.ScanError as exc:
+            raise ValueError(str(exc)) from exc
+        scanner.arm()
+        id_iter = None
+        if ids:
+            id_iter = [i for term in ids.replace(",", " ").split() for i in scanmod.id_range(term)]
+        report = scanmod.full_scan(scanner, id_iter, did_range, progress)
+        return report.to_dict()
+    finally:
+        src.close()

@@ -12,6 +12,7 @@
 | `arbiter infer FILE [--id ID] [--dbc OUT]` | Counters, checksums, flags and signals; optionally a DBC skeleton |
 | `arbiter diff BASELINE ACTION` | Rank the bits that changed during an action |
 | `arbiter correlate FILE --obd-pid 0C \| --signal NAME \| --csv REF` | Find the bytes that carry a known value and their scale |
+| `arbiter scan SOURCE [--ids 7E0-7EF] [--did-start F180 --did-end F1FF] [--extended] [--include-writes] [--rate 80] [--physical] [--arm]` | Actively discover ECUs and their undocumented UDS services, sessions and data identifiers (transmits) |
 | `arbiter fingerprint FILE [--match DB] [--save DB --make ...]` | Passive c0f-style fingerprint |
 | `arbiter expert FILE [--severity warn]` | Expert findings; precision and recall when the capture is labelled |
 | `arbiter transactions FILE` | Diagnostic request/response pairs |

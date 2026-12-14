@@ -55,6 +55,10 @@ It is built for research. The engine is passive by default, replay is armed per 
 
 <img src="docs/screenshots/protocol-builder.png" alt="Protocol builder with live preview" width="100%">
 
+**Active diagnostic discovery**
+- Probe a bus to find ECUs and their undocumented UDS services, diagnostic sessions and data identifiers, the CaringCaribou workflow from Chapter 4, built in.
+- The only transmitting tool in Arbiter, and guarded like replay: armed per scan, rate-capped, physical buses confirmed, state-changing services skipped unless you opt in. Works against the virtual vehicle with no hardware.
+
 **Reverse engineering, automated**
 - Field inference finds rolling counters, checksums (XOR, sum, CRC-8 SAE J1850 and AUTOSAR variants), flags, enums and 8/16-bit signals with endianness, and exports a DBC skeleton.
 - Diff compares a quiet baseline with an action recording and ranks the bits that changed. That is the Chapter 5 door-unlock hunt without halving logs by hand.
@@ -130,7 +134,7 @@ claude mcp add --scope user arbiter -- arbiter mcp --allow ~/captures
 
 | | |
 |---|---|
-| Tests | 206 unit, property-based, integration, MCP end-to-end and GUI tests, plus 6 stress tests |
+| Tests | 229 unit, property-based, integration, MCP end-to-end and GUI tests, plus 7 stress tests |
 | SocketCAN | 300,000 frames at 43k frames/s captured with zero loss and in order, on a real kernel vcan |
 | Large captures | about 186 bytes of memory per frame; files open at about 150k frames/s and stream into the window; filtering 0.86M frames/s on base fields and about 0.6M frames/s on decoded fields |
 | GUI | jumping anywhere in a 1M-row capture repaints in under 150 ms |
@@ -148,6 +152,7 @@ Linux results are measured locally. Windows and macOS are covered by CI only.
 - [Display filters](docs/filters.md)
 - [Custom protocols](docs/protocols.md)
 - [Analysis methods](docs/analysis.md)
+- [Diagnostic discovery](docs/scan.md)
 - [Capture sources and formats](docs/sources.md)
 - [How the book maps to Arbiter](docs/research.md)
 

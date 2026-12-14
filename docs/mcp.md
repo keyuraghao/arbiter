@@ -38,6 +38,7 @@ Arbiter's MCP server exposes the whole engine to AI agents: everything the GUI a
 | Signals and protocols | `load_dbc`, `export_inferred_dbc`, `define_protocol` |
 | Virtual vehicle | `simulator_state`, `simulator_control` |
 | Replay (opt-in) | `replay_frames`, `replay_status`, `stop_replay`, `bisect_start`, `bisect_step` |
+| Active discovery (opt-in) | `scan_diagnostics` (requires `--allow-scan`; transmits; refuses physical buses without `--allow-physical`) |
 | Shared GUI session | `gui_status`, `gui_snapshot`, `gui_apply_filter`, `gui_select_frame`, `gui_annotate`, `gui_show` |
 
 Expensive analyses are cached per capture until the capture or a setting changes, so an agent can re-ask cheaply. Every tool reports failures as readable messages (a bad filter says `use == to compare`, a path outside the sandbox names the allowed directories).

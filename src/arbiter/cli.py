@@ -518,6 +518,93 @@ def transactions(path: Path, as_json: bool = typer.Option(False, "--json")) -> N
 
 
 @app.command()
+def scan(
+    source: str = typer.Argument(..., help="Source URI to probe, e.g. can0, sim:, slcan:/dev/ttyACM0?mode=normal."),
+    ids: str = typer.Option(
+        "",
+        "--ids",
+        help="Id range(s) to probe for ECUs, hex, e.g. '7E0-7EF' or '700-7FF'. Default: 0x700-0x7F7 (or 0x18DAxxF1 with --extended).",
+    ),
+    did_start: str = typer.Option("F180", "--did-start", help="First data identifier to enumerate (hex)."),
+    did_end: str = typer.Option("F1FF", "--did-end", help="Last data identifier to enumerate (hex)."),
+    extended: bool = typer.Option(False, "--extended", help="Use 29-bit addressing."),
+    include_writes: bool = typer.Option(
+        False,
+        "--include-writes",
+        help="Also probe state-changing services (SecurityAccess, routines, writes, reset). Off by default.",
+    ),
+    rate: float = typer.Option(80.0, "--rate", help="Requests per second."),
+    physical: bool = typer.Option(False, "--physical", help="Confirm the target is a real vehicle bus."),
+    arm: bool = typer.Option(False, "--arm", help="Skip the confirmation prompt."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Discover ECUs and their undocumented UDS services, sessions and data identifiers (CaringCaribou-style probing).
+
+    This transmits onto the bus. It refuses a physical bus without --physical, and never probes state-changing services
+    unless you pass --include-writes. Try it against the virtual vehicle first: arbiter scan sim: --arm
+    """
+    try:
+        did_range = (int(did_start, 16), int(did_end, 16))
+    except ValueError:
+        _fail("--did-start and --did-end must be hex")
+    if not arm and not typer.confirm(f"Actively probe {source} by transmitting diagnostic requests?"):
+        raise typer.Exit(1)
+    from rich.progress import BarColumn, Progress, TextColumn, TimeRemainingColumn
+
+    with Progress(
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(),
+        TextColumn("{task.completed}/{task.total}"),
+        TimeRemainingColumn(),
+        console=err,
+        transient=True,
+    ) as bar:
+        from rich.progress import TaskID
+
+        tasks: dict[str, TaskID] = {}
+
+        def on_progress(pr) -> None:
+            if pr.phase not in tasks:
+                tasks[pr.phase] = bar.add_task(pr.phase, total=pr.total)
+            bar.update(tasks[pr.phase], completed=pr.done, total=pr.total, description=f"{pr.phase} ({pr.found} found)")
+
+        try:
+            report = service.scan_diagnostics(
+                source, ids or None, did_range, extended, include_writes, rate, physical, on_progress
+            )
+        except ValueError as exc:
+            _fail(str(exc))
+        except KeyboardInterrupt:
+            _fail("scan cancelled", 1)
+    if as_json:
+        print(json.dumps(report, indent=2))
+        return
+    resp = report["responders"]
+    if not resp:
+        console.print("No ECUs responded. Check the bitrate and that the bus is active.")
+        return
+    for r in resp:
+        console.print(f"\n[bold]ECU {r['request_id']} -> {r['response_id']}[/]  (found with {r['found_with']})")
+        svcs = report["services"].get(r["request_id"], [])
+        if svcs:
+            t = Table("Service", "Name", "Response", box=None)
+            for sv in svcs:
+                t.add_row(sv["service"], sv["name"], sv["response"])
+            console.print(t)
+        sess = report["sessions"].get(r["request_id"], [])
+        if sess:
+            console.print("  sessions: " + " ".join(sess))
+        dids = report["data_identifiers"].get(r["request_id"], [])
+        for d in dids:
+            console.print(f"  DID {d['did']} {d['name']}: {d['text'] or d['value']}")
+    err.print(
+        f"[dim]{len(resp)} ECU(s); "
+        + ("writes probed" if include_writes else "state-changing services skipped (use --include-writes)")
+        + "[/]"
+    )
+
+
+@app.command()
 def convert(src: Path, dst: Path, display_filter: str = typer.Option("", "-Y", "--filter")) -> None:
     """Convert between capture formats, optionally keeping only filtered frames."""
     _check_filter(display_filter)

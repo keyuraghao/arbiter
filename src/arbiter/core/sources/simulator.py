@@ -403,13 +403,33 @@ class VehicleSimulator(Source):
                 resp_id, resp, fc_from=0x7E0 if resp_id == 0x7E8 else 0x737, delay=0.003 + self.rng.random() * 0.006
             )
 
+    # Data identifiers each ECU answers (0x22). Undocumented ones a scanner should be able to discover.
+    DIDS_MAIN = {0xF190: VIN, 0xF18C: SERIAL, 0xF195: "SW-2.4.1", 0xF187: "12507892-AA", 0xF191: "HW-1.0"}
+    DIDS_BODY = {0xF18C: SERIAL, 0xF190: VIN, 0x0102: "BCM-OEM-7731"}
+    SERVICES_MAIN = frozenset({0x10, 0x11, 0x14, 0x19, 0x22, 0x27, 0x2E, 0x31, 0x3E, 0x85})
+    SERVICES_BODY = frozenset({0x10, 0x22, 0x3E})
+
     def _answer(self, req: bytes, body: bool) -> bytes | None:
+        """Respond like a real ECU: an unsupported service gets serviceNotSupported (0x11); a supported service with a
+        bad argument gets a different NRC (0x13/0x31), which is what makes undocumented services and DIDs discoverable."""
         s = req[0]
         st = self.state
+        dids = self.DIDS_BODY if body else self.DIDS_MAIN
+        supported = self.SERVICES_BODY if body else self.SERVICES_MAIN
         if body:
-            if s == 0x22 and req[1:3] == b"\xf1\x8c":
-                return b"\x62\xf1\x8c" + SERIAL.encode()
-            return bytes([0x7F, s, 0x11])
+            if s not in supported:
+                return bytes([0x7F, s, 0x11])
+            if s == 0x22:
+                if len(req) < 3:
+                    return bytes([0x7F, s, 0x13])  # incorrectMessageLengthOrInvalidFormat
+                did = int.from_bytes(req[1:3], "big")
+                return b"\x62" + req[1:3] + dids[did].encode() if did in dids else bytes([0x7F, s, 0x31])
+            if s == 0x3E:
+                return b"\x7e\x00"
+            if s == 0x10:
+                return bytes([0x50, req[1] if len(req) > 1 else 1, 0x00, 0x32, 0x01, 0xF4])
+            return bytes([0x7F, s, 0x22])
+        # OBD-II functional/physical services (0x01-0x0A) are always answered on this ECU.
         if s == 0x01 and len(req) >= 2:
             pid = req[1]
             values = {
@@ -422,6 +442,42 @@ class VehicleSimulator(Source):
             if pid in values:
                 return bytes([0x41, pid]) + values[pid]
             return None
+        if s == 0x09 and len(req) >= 2 and req[1] == 0x02:
+            return b"\x49\x02\x01" + VIN.encode()
+        if s == 0x03:
+            return b"\x43" + DTCS
+        if s < 0x10:
+            return None
+        # UDS services on the main ECU.
+        if s not in supported:
+            return bytes([0x7F, s, 0x11])
+        if s == 0x10:
+            self._session = req[1] if len(req) > 1 else 1
+            return bytes([0x50, self._session, 0x00, 0x32, 0x01, 0xF4])
+        if s == 0x27 and len(req) >= 2:
+            if req[1] == 0x01:
+                if self._session != 0x03:
+                    return bytes([0x7F, 0x27, 0x22])
+                self._sa_seed = self.rng.getrandbits(32) | 1
+                return b"\x67\x01" + self._sa_seed.to_bytes(4, "big")
+            if req[1] == 0x02 and len(req) >= 6:
+                if int.from_bytes(req[2:6], "big") == sa_key(self._sa_seed):
+                    self._sa_failures = 0
+                    return b"\x67\x02"
+                self._sa_failures += 1
+                return bytes([0x7F, 0x27, 0x36 if self._sa_failures >= 3 else 0x35])
+            return bytes([0x7F, 0x27, 0x13])
+        if s == 0x22:
+            if len(req) < 3:
+                return bytes([0x7F, s, 0x13])
+            did = int.from_bytes(req[1:3], "big")
+            return b"\x62" + req[1:3] + dids[did].encode() if did in dids else bytes([0x7F, s, 0x31])
+        if s == 0x3E:
+            return b"\x7e\x00"
+        if s == 0x11:
+            return bytes([0x7F, 0x11, 0x22])  # ECUReset supported but conditions not correct (engine running)
+        # a supported service we did not special-case: conditionsNotCorrect, not serviceNotSupported
+        return bytes([0x7F, s, 0x22])
         if s == 0x09 and len(req) >= 2 and req[1] == 0x02:
             return b"\x49\x02\x01" + VIN.encode()
         if s == 0x03:

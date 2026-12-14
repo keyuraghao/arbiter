@@ -250,3 +250,25 @@ def test_settings_reload_ignores_half_written_file(app, win, isolated_settings):
     assert (
         isolated_settings.get("display.time_format") == "delta" and isolated_settings.get("capture.bitrate") == 500000
     )
+
+
+def test_scan_dialog_discovers_on_live_sim(app, win, monkeypatch):
+    from arbiter.gui import dialogs
+
+    captured = {}
+    monkeypatch.setattr(dialogs.ResultsDialog, "exec", lambda self: captured.setdefault("rows", self.rows))
+    win.start_capture("sim:?drive=0&diag=0")
+    spin(app, 1.0)
+    win.scan_dialog()
+    ecus = {r["ECU"] for r in captured.get("rows", [])}
+    assert {"0x737", "0x7DF", "0x7E0"} <= ecus
+    win.stop_capture()
+
+
+def test_scan_dialog_needs_a_transmitting_source(app, win, monkeypatch):
+    from arbiter.gui import main_window
+
+    shown = []
+    monkeypatch.setattr(main_window.QMessageBox, "information", lambda *a, **k: shown.append(a[2]))
+    win.scan_dialog()  # no capture running
+    assert shown and "transmit" in shown[0]
