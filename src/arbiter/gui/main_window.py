@@ -45,7 +45,7 @@ from ..core.dissect import FIELDS
 from ..core.dissect.fields import Item
 from ..core.filter import FilterError, compile_filter
 from ..core.session import CaptureSession
-from ..core.settings import BY_KEY, Settings, coerce
+from ..core.settings import Settings
 from ..core.sources import SourceError
 from ..core.sources.simulator import VehicleSimulator
 from . import dialogs, icons, theme
@@ -611,15 +611,7 @@ class MainWindow(QMainWindow):
             return
         if not isinstance(raw, dict):
             return
-        for k, v in raw.items():
-            if k not in BY_KEY:
-                continue
-            try:
-                clean = coerce(BY_KEY[k], v)
-            except (ValueError, TypeError):
-                continue
-            if self.settings.get(k) != clean:
-                self.settings.set(k, clean, persist=False)
+        self.settings.apply_external(raw)
         if path not in self.watcher.files() and Path(path).exists():
             self.watcher.addPath(path)
 

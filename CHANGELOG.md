@@ -16,6 +16,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Result tables (inference, correlation and other analysis dialogs) sort a column that mixes numbers and blanks numerically instead of erratically.
 - The macOS download now contains `Arbiter.app` (with its icon and the CLI inside it) instead of a bare folder of executables, and the app reports the real version.
 - Release builds check that the Windows executables embed the Arbiter icon and that the macOS app carries it, and a manual release run builds without publishing.
+- On Windows, a setting changed in the app could snap back to its old value. A save that Windows refused while something held the file open left the old file behind, and the window then reloaded it. Saves now retry a briefly locked file, and a reload applies only keys another process actually changed.
 - GUI tests wait for queued events instead of sleeping a fixed time, which made them fail on slow Windows runners.
 
 ## [0.3.0] - 2026-12-13
