@@ -45,6 +45,7 @@ from ..core.frame import Frame
 from ..core.settings import GROUP_TITLES, SCHEMA, Option, Settings
 from ..core.sources import SourceError, list_sources, open_source
 from . import theme
+from .models import SortItem
 
 
 def _title(text: str, sub: str = "") -> QWidget:
@@ -660,12 +661,8 @@ class ResultsDialog(QDialog):
                 v = row.get(k, "")
                 if isinstance(v, (list, dict)):
                     v = json.dumps(v)
-                item = QTableWidgetItem()
-                item.setData(
-                    Qt.ItemDataRole.DisplayRole,
-                    v if isinstance(v, (int, float)) and not isinstance(v, bool) else str(v),
-                )
-                table.setItem(r, c, item)
+                # SortItem keeps a column that mixes numbers and blanks in numeric order when its header is clicked.
+                table.setItem(r, c, SortItem(v if isinstance(v, (int, float)) and not isinstance(v, bool) else str(v)))
         table.setSortingEnabled(True)
         table.horizontalHeader().setStretchLastSection(True)
         table.resizeColumnsToContents()

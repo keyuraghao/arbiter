@@ -29,7 +29,6 @@ from PySide6.QtWidgets import (
     QSplitter,
     QTableView,
     QTableWidget,
-    QTableWidgetItem,
     QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
@@ -50,7 +49,7 @@ from ..core.settings import BY_KEY, Settings, coerce
 from ..core.sources import SourceError
 from ..core.sources.simulator import VehicleSimulator
 from . import dialogs, icons, theme
-from .models import C_DATA, C_ID, C_NO, C_PROTO, C_TIME, PacketModel
+from .models import C_DATA, C_ID, C_NO, C_PROTO, C_TIME, PacketModel, SortItem
 from .state import UiState
 from .widgets.busmap import BusMapPanel
 from .widgets.cluster import SimulatorPanel
@@ -258,6 +257,7 @@ class MainWindow(QMainWindow):
         self._filter_progress = 0.0
         self._pending_filter: str | None = None
         self._expert_rows = 0
+        self._expert_counts: list[SortItem] = []
         self.traces: dict[str, dict[str, Any]] = {}
         self.ui = UiState()
         self.dirty = False  # live frames not yet saved
@@ -300,6 +300,8 @@ class MainWindow(QMainWindow):
         h = self.table.horizontalHeader()
         h.setStretchLastSection(True)
         h.setHighlightSections(False)
+        self.table.setSortingEnabled(True)  # click a header to sort, click again to reverse
+        self.table.sortByColumn(C_NO, Qt.SortOrder.AscendingOrder)
         for c, w in ((C_NO, 80), (C_TIME, 110), (2, 110), (C_ID, 90), (C_PROTO, 80), (5, 46), (C_DATA, 260)):
             self.table.setColumnWidth(c, w)
         self.table.selectionModel().currentRowChanged.connect(self._row_changed)
@@ -361,6 +363,8 @@ class MainWindow(QMainWindow):
         self.expert_table.verticalHeader().hide()
         self.expert_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.expert_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.expert_table.setSortingEnabled(True)
+        self.expert_table.sortByColumn(2, Qt.SortOrder.AscendingOrder)
         self.expert_table.itemDoubleClicked.connect(
             lambda it: self._goto_text(self.expert_table.item(it.row(), 2).text())
         )
@@ -370,6 +374,8 @@ class MainWindow(QMainWindow):
         self.tx_table.verticalHeader().hide()
         self.tx_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tx_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.tx_table.setSortingEnabled(True)
+        self.tx_table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         self.tx_table.itemDoubleClicked.connect(lambda it: self._goto_text(self.tx_table.item(it.row(), 0).text()))
         tx_box = QWidget()
         tl = QVBoxLayout(tx_box)
@@ -629,6 +635,7 @@ class MainWindow(QMainWindow):
             self.table.viewport().update()
         elif key == "display.time_format":
             self.model.time_format = value
+            self.model.resort()
             self.table.viewport().update()
         elif key == "display.colorize":
             self.model.colorize = value
@@ -679,7 +686,10 @@ class MainWindow(QMainWindow):
         self.empty.setVisible(self.model.rowCount() == 0)
         self.empty.resize(self.table.viewport().size())
         if added and self.a_scroll.isChecked() and self.session is not None:
-            self.table.scrollToBottom()
+            if self.model.newest_at_top:
+                self.table.scrollToTop()
+            else:
+                self.table.scrollToBottom()
         self._feed_panels()
         self._status()
         if self.session is not None and self.session.error:
@@ -838,6 +848,7 @@ class MainWindow(QMainWindow):
         self.meter = BusLoadMeter(self.settings.get("capture.bitrate"), self.settings.get("capture.data_bitrate"))
         self.expert = expmod.Expert(service.expert_config(self.settings))
         self._expert_rows = 0
+        self._expert_counts = []
         self.expert_table.setRowCount(0)
         self._fed = 0
         self.notes_list.clear()
@@ -1243,21 +1254,32 @@ class MainWindow(QMainWindow):
         from PySide6.QtGui import QBrush, QColor
 
         colors = {"chat": t.muted, "note": t.obd, "warn": t.warn, "error": t.err}
-        for r in range(self._expert_rows, len(findings)):
-            f = findings[r]
+        rank = {"chat": 0, "note": 1, "warn": 2, "error": 3}
+        # Filling a table with sorting on moves rows while they are half written, so pause it.
+        self.expert_table.setSortingEnabled(False)
+        for k in range(self._expert_rows, len(findings)):
+            f = findings[k]
+            r = self.expert_table.rowCount()
             self.expert_table.insertRow(r)
-            for c, v in enumerate(
-                (f.severity, f.group, str(f.frame + 1) if f.frame >= 0 else "", str(f.count), f.summary)
+            count = SortItem(str(f.count), f.count)
+            for c, it in enumerate(
+                (
+                    SortItem(f.severity, rank.get(f.severity, 0)),
+                    SortItem(f.group),
+                    SortItem(str(f.frame + 1) if f.frame >= 0 else "", f.frame + 1 if f.frame >= 0 else ""),
+                    count,
+                    SortItem(f.summary),
+                )
             ):
-                it = QTableWidgetItem(v)
                 if c == 0:
                     it.setForeground(QBrush(QColor(colors[f.severity])))
                 self.expert_table.setItem(r, c, it)
-        for r in range(min(self._expert_rows, len(findings))):  # aggregated counts grow
-            item = self.expert_table.item(r, 3)
-            if item is not None and item.text() != str(findings[r].count):
-                item.setText(str(findings[r].count))
+            self._expert_counts.append(count)
+        for item, f in zip(self._expert_counts, findings, strict=False):  # aggregated counts grow
+            if item.key[1] != f.count:
+                item.set_value(str(f.count), f.count)
         self._expert_rows = len(findings)
+        self.expert_table.setSortingEnabled(True)
         s = self.expert.summary()
         self.docks["expert"].setWindowTitle(f"Expert  {s['error']}E {s['warn']}W {s['note']}N")
 
@@ -1265,6 +1287,7 @@ class MainWindow(QMainWindow):
         self.expert = expmod.analyse_store(self.store, service.expert_config(self.settings))
         self.expert_table.setRowCount(0)
         self._expert_rows = 0
+        self._expert_counts = []
         self._expert_refresh()
         score = expmod.score_ids(self.store, self.expert)
         if score is not None:
@@ -1276,18 +1299,21 @@ class MainWindow(QMainWindow):
 
     def refresh_transactions(self) -> None:
         rows = service.diagnostic_transactions(self.store)
+        self.tx_table.setSortingEnabled(False)
         self.tx_table.setRowCount(len(rows))
         for r, t in enumerate(rows):
-            vals = (
-                str(t["request_frame"]),
-                str(t["response_frame"] or ""),
-                f"{t['request_id']} > {t['response_id'] or '?'}",
-                t["service"],
-                f"{t['latency_ms']:.1f}" if t["latency_ms"] is not None else "",
-                t["outcome"],
+            lat = t["latency_ms"]
+            items = (
+                SortItem(str(t["request_frame"]), t["request_frame"]),
+                SortItem(str(t["response_frame"] or ""), t["response_frame"] or ""),
+                SortItem(f"{t['request_id']} > {t['response_id'] or '?'}"),
+                SortItem(t["service"]),
+                SortItem(f"{lat:.1f}" if lat is not None else "", lat if lat is not None else ""),
+                SortItem(t["outcome"]),
             )
-            for c, v in enumerate(vals):
-                self.tx_table.setItem(r, c, QTableWidgetItem(v))
+            for c, it in enumerate(items):
+                self.tx_table.setItem(r, c, it)
+        self.tx_table.setSortingEnabled(True)
         self.tx_table.resizeColumnsToContents()
         self.docks["transactions"].setWindowTitle(f"Diagnostics  {len(rows)}")
 

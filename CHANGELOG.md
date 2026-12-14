@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- Click a packet list header to sort by that column, and click it again to reverse the order. The selected frame stays selected, go-to-frame still finds it, and live frames land in sorted position (newest on top when No. is descending, with autoscroll following the top).
+- The Expert and Diagnostics panels sort on a header click too, with frame numbers, counts and latencies compared as numbers and severities ordered by rank.
+
+### Fixed
+- The Windows `.exe` and the macOS app showed PyInstaller's generic icon instead of Arbiter's, because the icon files the build expected were never committed. They are now in `packaging/` (regenerate with `scripts/make_icons.py`), and a missing icon fails the build instead of silently falling back.
+- Linux install now puts the icon in every standard size, refreshes the icon and desktop caches, and matches the window's class (`Arbiter`), so the menu, dock and window switcher show the Arbiter icon.
+- Result tables (inference, correlation and other analysis dialogs) sort a column that mixes numbers and blanks numerically instead of erratically.
+- The macOS download now contains `Arbiter.app` (with its icon and the CLI inside it) instead of a bare folder of executables, and the app reports the real version.
+- Release builds check that the Windows executables embed the Arbiter icon and that the macOS app carries it, and a manual release run builds without publishing.
+- GUI tests wait for queued events instead of sleeping a fixed time, which made them fail on slow Windows runners.
+
 ## [0.3.0] - 2026-12-13
 
 ### Added

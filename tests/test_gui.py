@@ -22,6 +22,15 @@ def spin(app, seconds):
         time.sleep(0.005)
 
 
+def wait_until(app, cond, timeout=5.0):
+    """Process events until `cond()` holds. Slow CI runners (Windows above all) deliver queued events late."""
+    end = time.time() + timeout
+    while not cond() and time.time() < end:
+        app.processEvents()
+        time.sleep(0.005)
+    return cond()
+
+
 @pytest.fixture
 def win(app, isolated_settings):
     from arbiter.gui import theme
@@ -42,8 +51,7 @@ def test_live_capture_filter_select_and_panels(app, win):
     assert (win.store.count > 1000 and win.model.rowCount() == win.store.count) or win.model.rowCount() > 1000
     assert len(win.busmap.model.map.ids) > 20
     win.apply_filter("uds || obd")
-    spin(app, 0.3)
-    assert 0 < win.model.rowCount() < win.store.count
+    assert wait_until(app, lambda: 0 < win.model.rowCount() < win.store.count)
     assert win.select_frame(win.model.abs_index(0) + 1)
     assert win.tree.topLevelItemCount() >= 3
     win.stop_capture()
@@ -57,16 +65,14 @@ def test_settings_apply_live(app, win, isolated_settings):
     d = SettingsDialog(win, isolated_settings)
     w, err = d.widgets["display.theme"]
     w.setCurrentText("paper")
-    spin(app, 0.1)
-    assert theme.current().name == "paper"
+    assert wait_until(app, lambda: theme.current().name == "paper")
     w2, err2 = d.widgets["dissect.isotp_ids"]
     w2.setText("7E0, ZZ")
     w2.editingFinished.emit()
     assert "not hex" in err2.text() or err2.text()
     isolated_settings.set("display.time_format", "absolute")  # external change mirrors into the dialog
-    spin(app, 0.1)
-    assert d.widgets["display.time_format"][0].currentText() == "absolute"
-    assert win.model.time_format == "absolute"
+    assert wait_until(app, lambda: d.widgets["display.time_format"][0].currentText() == "absolute")
+    assert wait_until(app, lambda: win.model.time_format == "absolute")
     d.done(0)
 
 
@@ -79,8 +85,7 @@ def test_dissection_settings_redissect(app, win, isolated_settings, tmp_path):
     win.open_file(str(p), wait=True)
     assert win.store.protocols == ["CAN", "CAN"]
     isolated_settings.set("dissect.canopen", True)
-    spin(app, 0.2)
-    assert win.store.protocols == ["CANopen", "CANopen"]
+    assert wait_until(app, lambda: win.store.protocols == ["CANopen", "CANopen"])
 
 
 def test_protocol_builder_validates_and_previews(app, win):
@@ -230,6 +235,55 @@ def test_bus_map_sorts_numerically(app, win):
     view.sortByColumn(1, Qt.SortOrder.DescendingOrder)
     counts = [view.model().index(r, 1).data(Qt.ItemDataRole.UserRole).count for r in range(view.model().rowCount())]
     assert counts == sorted(counts, reverse=True) and len(counts) > 10
+
+
+def test_packet_list_header_click_toggles_sort(app, win):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    from arbiter.gui.models import C_ID, C_NO
+
+    win.start_capture("sim:?seed=2")
+    spin(app, 1.0)
+    win.stop_capture()
+    win.model.refresh()
+    m, h = win.model, win.table.horizontalHeader()
+
+    def click(col):
+        QTest.mouseClick(h.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(h.sectionViewportPosition(col) + 5, 5))
+
+    def numbers():
+        return [m.abs_index(r) for r in range(m.rowCount())]
+
+    assert numbers() == sorted(numbers())
+    win.select_frame(m.abs_index(7) + 1)
+    picked = m.abs_index(win.table.currentIndex().row())
+    click(C_NO)
+    assert h.sortIndicatorOrder() == Qt.SortOrder.DescendingOrder and numbers() == sorted(numbers(), reverse=True)
+    click(C_NO)
+    assert numbers() == sorted(numbers())
+    click(C_ID)
+    ids = [win.store.frame(i).arbitration_id for i in numbers()]
+    assert ids == sorted(ids)
+    assert m.abs_index(win.table.currentIndex().row()) == picked  # the selection follows its frame
+    click(C_ID)
+    ids = [win.store.frame(i).arbitration_id for i in numbers()]
+    assert ids == sorted(ids, reverse=True)
+    assert win.select_frame(picked + 1) and m.abs_index(win.table.currentIndex().row()) == picked
+
+
+def test_expert_and_results_tables_sort_numbers_as_numbers(app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QTableWidget
+
+    from arbiter.gui.dialogs import ResultsDialog
+
+    d = ResultsDialog(None, "t", "", [{"n": 9}, {"n": 10}, {"n": ""}, {"n": 2}])
+    table = d.findChild(QTableWidget)
+    table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
+    assert [table.item(r, 0).text() for r in range(4)] == ["2", "9", "10", ""]
+    table.sortByColumn(0, Qt.SortOrder.DescendingOrder)
+    assert [table.item(r, 0).text() for r in range(4)] == ["", "10", "9", "2"]
 
 
 def test_gui_version_flag(capsys):
