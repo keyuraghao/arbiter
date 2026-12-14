@@ -10,6 +10,7 @@ import math
 import os
 import sys
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -324,6 +325,9 @@ class Settings:
     path: Path | None = None
     _subs: list[Callable[[str, Any], None]] = field(default_factory=list, repr=False)
     _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
+    # What this process last wrote to or read from the file. A reload applies only keys that differ from it, so a stale
+    # file (a save that Windows refused while something held the file open) can never undo a newer in-memory change.
+    _disk: dict[str, Any] = field(default_factory=dict, repr=False)
 
     def get(self, key: str) -> Any:
         if key not in BY_KEY:
@@ -371,13 +375,45 @@ class Settings:
     def save(self) -> None:
         if self.path is None:
             return
+        snapshot = self.as_dict()
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.as_dict(), indent=2, sort_keys=True), encoding="utf-8")
-            os.replace(tmp, self.path)
+            tmp.write_text(json.dumps(snapshot, indent=2, sort_keys=True), encoding="utf-8")
+            for attempt in range(20):
+                try:
+                    os.replace(tmp, self.path)
+                    break
+                except PermissionError:
+                    # Windows refuses to replace a file another process (a reader, an antivirus scan) has open.
+                    if attempt == 19:
+                        raise
+                    time.sleep(0.025)
         except OSError:
-            pass  # read-only home or full disk: keep running with in-memory values
+            return  # read-only home or full disk: keep running with in-memory values
+        with self._lock:
+            self._disk = snapshot
+
+    def apply_external(self, raw: dict[str, Any]) -> list[str]:
+        """Apply a settings file another process wrote. Only keys whose file value changed since this process last saw
+        the file are applied, without saving them back. Unknown keys and invalid values are ignored. Returns the keys
+        that changed."""
+        changed = []
+        for k, v in raw.items():
+            if k not in BY_KEY:
+                continue
+            try:
+                clean = coerce(BY_KEY[k], v)
+            except (ValueError, TypeError):
+                continue
+            with self._lock:
+                if k in self._disk and self._disk[k] == clean:
+                    continue
+                self._disk[k] = _copy(clean)
+            if self.get(k) != clean:
+                self.set(k, clean, persist=False)
+                changed.append(k)
+        return changed
 
     @classmethod
     def load(cls, path: Path | None = None) -> Settings:
@@ -393,6 +429,7 @@ class Settings:
                 if key in BY_KEY:
                     try:
                         s.values[key] = coerce(BY_KEY[key], value)
+                        s._disk[key] = _copy(s.values[key])
                     except (ValueError, TypeError):
                         pass
         return s

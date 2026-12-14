@@ -277,3 +277,51 @@ def test_broken_listener_does_not_break_setter(tmp_path):
     s = Settings.load(tmp_path / "x.json")
     s.subscribe(lambda k, v: 1 / 0)
     assert s.set("display.font_size", 11) == 11
+
+
+def test_stale_settings_file_never_undoes_a_newer_change(tmp_path, monkeypatch):
+    """Windows can refuse a save while something holds the file open; a reload of that stale file must not revert."""
+    import json
+
+    from arbiter.core import settings as settings_mod
+
+    path = tmp_path / "settings.json"
+    s = settings_mod.Settings.load(path)
+    s.set("display.theme", "paper")
+    calls = []
+
+    def locked(src, dst):
+        calls.append(dst)
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(settings_mod.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(settings_mod.os, "replace", locked)
+    s.set("display.time_format", "absolute")  # the save fails: the file still says "relative"
+    monkeypatch.undo()
+    assert len(calls) == 20 and json.loads(path.read_text())["display.time_format"] == "relative"
+    assert s.apply_external(json.loads(path.read_text())) == []
+    assert s.get("display.time_format") == "absolute"
+    # A real change by another process still applies, and only that key.
+    raw = json.loads(path.read_text())
+    raw["display.time_format"] = "delta"
+    assert s.apply_external(raw) == ["display.time_format"] and s.get("display.theme") == "paper"
+
+
+def test_settings_save_retries_a_briefly_locked_file(tmp_path, monkeypatch):
+    import json
+
+    from arbiter.core import settings as settings_mod
+
+    s = settings_mod.Settings.load(tmp_path / "settings.json")
+    real, fails = settings_mod.os.replace, [3]
+
+    def flaky(src, dst):
+        if fails[0]:
+            fails[0] -= 1
+            raise PermissionError("in use")
+        real(src, dst)
+
+    monkeypatch.setattr(settings_mod.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(settings_mod.os, "replace", flaky)
+    s.set("display.time_format", "absolute")
+    assert json.loads(s.path.read_text())["display.time_format"] == "absolute"
