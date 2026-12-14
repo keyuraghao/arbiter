@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-13
+
+### Fixed
+- On Windows, a settings change made by the CLI or an agent could reset the open window's settings to their defaults, because the change was noticed while the file was still being replaced. The window now applies only keys from a file that parsed and retries on a read failure.
+- When a background file load finished, its last batch of frames appeared only on the next refresh; it now appears immediately.
+
 ## [0.2.0] - 2026-12-13
 
 ### Added

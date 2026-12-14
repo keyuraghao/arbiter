@@ -41,4 +41,4 @@ coll = COLLECT(exe_gui, a_gui.binaries, a_gui.datas, exe_cli, a_cli.binaries, a_
 
 if sys.platform == "darwin":
     app = BUNDLE(coll, name="Arbiter.app", icon=ICON, bundle_identifier="io.github.keyuraghao.arbiter",
-                 info_plist={"NSHighResolutionCapable": True, "CFBundleShortVersionString": "0.2.0"})
+                 info_plist={"NSHighResolutionCapable": True, "CFBundleShortVersionString": "0.2.1"})
