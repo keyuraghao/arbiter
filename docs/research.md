@@ -1,6 +1,6 @@
 # How The Car Hacker's Handbook maps to Arbiter
 
-Arbiter was designed by working through Craig Smith's *The Car Hacker's Handbook* (No Starch Press, 2016) and turning each CAN workflow into a tool. This page is the cross-reference for a thesis or a lab.
+Arbiter was built as a hobby project, working through Craig Smith's *The Car Hacker's Handbook* (No Starch Press, 2016) and turning each CAN workflow into a tool so it could be explored hands-on. This page is the cross-reference back to the book.
 
 | Chapter | Topic in the book | In Arbiter |
 |---|---|---|
@@ -25,7 +25,7 @@ arbiter correlate bench.pcapng --obd-pid 0C            # 0x110 bytes 1-2 x 0.25,
 arbiter read bench.pcapng -Y "uds.nrc.name == \"serviceNotSupported\""   # 7E8 03 7F 11 11, Chapter 4
 ```
 
-## Ideas for research built on Arbiter
+## Ideas to explore with Arbiter
 
 - Evaluate timing-based intrusion detection on public datasets (HCRL car-hacking, ROAD) by sweeping `analysis.injection_ratio` and `analysis.expert_learn_seconds` with `arbiter expert --json`.
 - Compare checksum and counter prevalence across vehicles with `arbiter infer --json`.

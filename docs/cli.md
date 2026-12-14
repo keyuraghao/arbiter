@@ -36,7 +36,7 @@ Shell completion: `arbiter --install-completion` (bash, zsh, fish, PowerShell).
 arbiter read log.asc -Y "uds || obd" 
 arbiter transactions log.asc
 
-# Export decoded RPM answers for plotting in a thesis
+# Export decoded RPM answers for plotting or further analysis
 arbiter read drive.pcapng -Y "obd.pid == 0x0c && obd.reply" -e frame.time,obd.value > rpm.csv
 
 # Which bytes changed when I unlocked the car?
